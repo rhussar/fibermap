@@ -1,0 +1,195 @@
+//! The map: a texture rendered by `render.rs`, plus input handling and overlay chrome.
+
+use super::components::*;
+use super::theme;
+use crate::app::{class_spec, FiberMapApp, Tool};
+use crate::render::{render, RenderOptions};
+use egui::{Color32, Pos2, Rect, RichText, Sense, TextureHandle, TextureOptions, Vec2};
+use std::time::Duration;
+
+pub struct MapTexture {
+    pub handle: TextureHandle,
+    pub size: [usize; 2],
+}
+
+thread_local! {
+    static TEXTURE: std::cell::RefCell<Option<MapTexture>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
+    let rect = ui.available_rect_before_wrap();
+    let ppp = ui.ctx().pixels_per_point();
+    let px_w = (rect.width() * ppp).round().max(1.0) as usize;
+    let px_h = (rect.height() * ppp).round().max(1.0) as usize;
+
+    // Keep the viewport in *logical* pixels; render at device resolution.
+    if (app.viewport.width - rect.width() as f64).abs() > 0.5 || (app.viewport.height - rect.height() as f64).abs() > 0.5 {
+        app.viewport.width = rect.width() as f64;
+        app.viewport.height = rect.height() as f64;
+        app.map_dirty = true;
+    }
+
+    let response = ui.allocate_rect(rect, Sense::click_and_drag());
+    handle_input(app, ui, &response, rect);
+
+    if app.map_dirty {
+        let mut vp = app.viewport;
+        vp.width *= ppp as f64;
+        vp.height *= ppp as f64;
+        vp.zoom += (ppp as f64).log2();
+        let layers: Vec<&crate::model::Layer> = app.project.layers.iter().collect();
+        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: ppp };
+        let pm = render(&layers, &vp, px_w as u32, px_h as u32, &opts);
+        let img = egui::ColorImage::from_rgba_premultiplied([px_w, px_h], pm.data());
+        TEXTURE.with(|t| {
+            let mut t = t.borrow_mut();
+            match t.as_mut() {
+                Some(tex) if tex.size == [px_w, px_h] => tex.handle.set(img, TextureOptions::LINEAR),
+                _ => *t = Some(MapTexture { handle: ui.ctx().load_texture("map", img, TextureOptions::LINEAR), size: [px_w, px_h] }),
+            }
+        });
+        app.map_dirty = false;
+    }
+    TEXTURE.with(|t| {
+        if let Some(tex) = t.borrow().as_ref() {
+            ui.painter().image(tex.handle.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        }
+    });
+
+    overlays(app, ui, rect);
+}
+
+fn handle_input(app: &mut FiberMapApp, ui: &mut egui::Ui, response: &egui::Response, rect: Rect) {
+    let lx = |p: Pos2| (p.x - rect.left()) as f64;
+    let ly = |p: Pos2| (p.y - rect.top()) as f64;
+    if let Some(p) = response.hover_pos() {
+        app.cursor = Some(app.viewport.from_screen(lx(p), ly(p)));
+        ui.ctx().set_cursor_icon(if app.tool == Tool::DrawClip { egui::CursorIcon::Crosshair } else if response.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+    } else {
+        app.cursor = None;
+    }
+    if response.dragged_by(egui::PointerButton::Primary) {
+        let d = response.drag_delta();
+        if d != Vec2::ZERO {
+            app.viewport.pan_px(d.x as f64, d.y as f64);
+            app.map_dirty = true;
+        }
+    }
+    if response.hovered() {
+        let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
+        if let Some(p) = response.hover_pos() {
+            if zoom != 1.0 {
+                app.viewport.zoom_at(lx(p), ly(p), zoom.log2() as f64);
+                app.map_dirty = true;
+            } else if scroll.y != 0.0 {
+                app.viewport.zoom_at(lx(p), ly(p), (scroll.y / 120.0) as f64);
+                app.map_dirty = true;
+            }
+        }
+    }
+    if response.double_clicked() {
+        if app.tool == Tool::DrawClip {
+            app.finish_clip();
+        } else if let Some(p) = response.interact_pointer_pos() {
+            app.viewport.zoom_at(lx(p), ly(p), 1.0);
+            app.map_dirty = true;
+        }
+    } else if response.clicked() {
+        if let Some(p) = response.interact_pointer_pos() {
+            if app.tool == Tool::DrawClip {
+                app.draw_ring.push(app.viewport.from_screen(lx(p), ly(p)));
+                app.map_dirty = true;
+            } else {
+                app.pick(lx(p), ly(p));
+            }
+        }
+    }
+}
+
+fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
+    let ctx = ui.ctx().clone();
+    // Zoom controls (top-left).
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.min + Vec2::splat(12.0), Vec2::new(52.0, 120.0))));
+    overlay(&mut child, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        if icon_button(ui, "+", "Zoom in").clicked() {
+            app.viewport.zoom_at(app.viewport.width / 2.0, app.viewport.height / 2.0, 1.0);
+            app.map_dirty = true;
+        }
+        if icon_button(ui, "−", "Zoom out").clicked() {
+            app.viewport.zoom_at(app.viewport.width / 2.0, app.viewport.height / 2.0, -1.0);
+            app.map_dirty = true;
+        }
+        if icon_button(ui, "Fit", "Zoom to everything").clicked() {
+            app.zoom_to(app.all_bounds());
+        }
+    });
+
+    // Legend (bottom-left).
+    let classes = app.used_classes();
+    if !classes.is_empty() {
+        let h = 46.0 + classes.len() as f32 * 24.0;
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0 - h), Vec2::new(200.0, h))));
+        overlay(&mut child, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.label(RichText::new(&app.project.name).strong());
+            for c in classes {
+                let s = class_spec(c);
+                ui.horizontal(|ui| {
+                    swatch(ui, color_from_hex(s.color), c == crate::model::RouteClass::Footprint, s.width);
+                    ui.label(s.label);
+                });
+            }
+        });
+    }
+
+    // Scale bar (bottom-right).
+    let mpp = app.viewport.meters_per_pixel();
+    let target_px = 110.0;
+    let miles = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
+    let pick = miles.iter().copied().rev().find(|m| m * 1609.344 / mpp <= target_px).unwrap_or(0.1);
+    let bar = (pick * 1609.344 / mpp) as f32;
+    let p = ui.painter();
+    let x1 = rect.right() - 16.0;
+    let x0 = x1 - bar;
+    let y = rect.bottom() - 18.0;
+    p.rect_filled(Rect::from_min_max(Pos2::new(x0 - 6.0, y - 18.0), Pos2::new(x1 + 6.0, y + 6.0)), 4.0, Color32::from_rgba_unmultiplied(255, 255, 255, 200));
+    let stroke = egui::Stroke::new(2.0, theme::TEXT);
+    p.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], stroke);
+    p.line_segment([Pos2::new(x0, y - 5.0), Pos2::new(x0, y + 3.0)], stroke);
+    p.line_segment([Pos2::new(x1, y - 5.0), Pos2::new(x1, y + 3.0)], stroke);
+    let label = if pick < 1.0 { format!("{pick} mi") } else { format!("{} mi", pick as u32) };
+    p.text(Pos2::new((x0 + x1) / 2.0, y - 8.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.0), theme::TEXT);
+
+    // Drawing hint.
+    if app.tool == Tool::DrawClip {
+        let text = if app.draw_ring.len() < 3 { "Click to outline the market" } else { "Double-click to finish · Esc to cancel" };
+        toast(&ctx, rect, NoticeKind::Ok, text);
+    } else if let Some(n) = &app.notice {
+        if n.at.elapsed() < Duration::from_secs(5) {
+            toast(&ctx, rect, n.kind, &n.text);
+            ctx.request_repaint_after(Duration::from_millis(250));
+        } else {
+            app.notice = None;
+        }
+    }
+
+    // Empty state / drop hint.
+    let hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
+    if hovering_files {
+        ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(15, 95, 215, 24));
+        ui.painter().rect_stroke(rect.shrink(6.0), 8.0, egui::Stroke::new(3.0, theme::ACCENT), egui::StrokeKind::Inside);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Drop KMZ / KML files to import", egui::FontId::proportional(20.0), theme::ACCENT);
+    } else if app.project.layers.is_empty() {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), Vec2::new(320.0, 120.0))));
+        overlay(&mut child, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Drop KMZ or KML files here").strong().size(15.0));
+                ui.add_space(4.0);
+                muted(ui, "or use Import KMZ in the toolbar");
+                ui.add_space(8.0);
+            });
+        });
+    }
+}

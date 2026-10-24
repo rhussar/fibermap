@@ -19,21 +19,16 @@ jobs:
         os: [macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: src-tauri }
-      - run: npm ci
-      - run: npx tsc -b
-      - run: npm test -- --passWithNoTests
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --all-targets
+      - run: cargo test --all-targets
+      - run: cargo clippy --all-targets -- -D warnings
       - name: Supply chain audit
         run: |
           cargo install cargo-audit cargo-deny --locked
-          cargo audit --file src-tauri/Cargo.lock
-          cargo deny --manifest-path src-tauri/Cargo.toml check
-          npm audit --audit-level=high
+          cargo audit
+          cargo deny check
+
   bundle:
     name: Bundle (${{ matrix.os }})
     needs: test
@@ -41,44 +36,46 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            args: --target aarch64-apple-darwin
-          - os: windows-latest
-            args: ''
+        os: [macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: src-tauri }
-      - run: npm ci
-      - name: Build installers
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Windows Authenticode signing: set these repository secrets before the first signed release.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          args: ${{ matrix.args }}
-          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('FiberMap {0}', github.ref_name) || '' }}
-          releaseDraft: true
+      - run: cargo build --release
+      - name: macOS app bundle + DMG
+        if: runner.os == 'macOS'
+        run: |
+          cargo install cargo-bundle --locked
+          cargo bundle --release
+          hdiutil create -volname FiberMap -srcfolder target/release/bundle/osx/FiberMap.app -ov -format UDZO FiberMap.dmg
+      - name: Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo install cargo-wix --locked
+          cargo wix --nocapture --output FiberMap.msi
+          # Authenticode signing: add SIGNTOOL_CERT (base64 PFX) and SIGNTOOL_PASSWORD secrets, then:
+          # signtool sign /f cert.pfx /p $env:SIGNTOOL_PASSWORD /tr http://timestamp.digicert.com /td sha256 /fd sha256 FiberMap.msi
       - name: SBOM (CycloneDX)
         shell: bash
         run: |
           cargo install cargo-cyclonedx --locked
-          cargo cyclonedx --manifest-path src-tauri/Cargo.toml --format json
-          npx --yes @cyclonedx/cyclonedx-npm --output-file sbom-npm.json
+          cargo cyclonedx --format json
       - uses: actions/upload-artifact@v4
         with:
           name: fibermap-${{ matrix.os }}
           path: |
-            src-tauri/target/**/release/bundle/msi/*.msi
-            src-tauri/target/**/release/bundle/nsis/*.exe
-            src-tauri/target/**/release/bundle/dmg/*.dmg
-            src-tauri/*.cdx.json
-            sbom-npm.json
+            FiberMap.dmg
+            FiberMap.msi
+            target/release/fibermap
+            target/release/fibermap.exe
+            *.cdx.json
           if-no-files-found: ignore
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: |
+            FiberMap.dmg
+            FiberMap.msi

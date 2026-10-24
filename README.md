@@ -1,69 +1,77 @@
 # FiberMap
 
 Fast, fully offline fiber-provider mapping for CIMs. Replaces the one QGIS workflow a banking
-analyst actually needs: import a provider's KMZ/KML files, clean them up, style them, measure
-route miles, and export presentation-ready PNG / PDF / SVG plus a cleaned KMZ or GeoPackage.
+analyst actually needs: import a provider's KMZ/KML files, clean them up, classify and style
+routes, measure route miles, and export presentation-ready PNG / PDF / SVG plus a cleaned KMZ or
+GeoPackage.
 
-Mac is the development platform; Windows (signed MSI/NSIS) is the ship target. One codebase.
+One native Rust binary. Mac is the development platform; Windows is the ship target.
 
 ## Stack
 
 | Layer | Choice |
 |---|---|
-| Shell | Tauri 2 (Rust + system WebView2 / WKWebView), ~10 MB installer |
-| Map | MapLibre GL JS (WebGL). GeoJSON sources are tiled and simplified per zoom in a worker. |
-| UI | React 19 + TypeScript + Vite |
-| Core | Rust: `quick-xml` (KML), `zip` (KMZ), `geo` + `rstar` (cleanup, hull, index), `rusqlite` (GeoPackage), `printpdf` |
+| UI | [egui](https://github.com/emilk/egui) / eframe (native, GPU-composited, no web view) |
+| Map | Own Web Mercator viewport + `tiny-skia` CPU renderer with per-zoom vertex thinning and culling. The same renderer produces the exports, so what you see is what you get. |
+| Core | `quick-xml` (KML), `zip` (KMZ), `geo` + `rstar` (cleanup, hull, index), `rusqlite` (GeoPackage), `printpdf` |
 | Project file | GeoPackage `.gpkg` (QGIS can open it) |
-| Basemap | Optional local Protomaps PMTiles file, loaded via the Tauri asset protocol. No network. |
+| Dialogs | `rfd` native file dialogs |
 
 ## Run
 
 ```bash
-npm install
-npm run tauri dev      # desktop app (needs Rust: https://rustup.rs)
-npm run dev            # browser-only UI preview with a mock backend
-npm test               # frontend unit tests
-cargo test --manifest-path src-tauri/Cargo.toml --all-targets   # Rust tests incl. fixture end-to-end
-npm run tauri build    # local installer for the current OS
+cargo run                      # desktop app (Rust toolchain: https://rustup.rs)
+cargo test --all-targets       # unit tests + fixture end-to-end
+cargo build --release          # single binary in target/release/
 ```
 
-CI (`.github/workflows/build.yml`) tests on macOS and Windows, builds DMG + MSI/NSIS, runs
-`cargo audit`, `cargo deny`, `npm audit`, and attaches CycloneDX SBOMs.
+Screenshot mode for visual checks (used by me during development, handy in CI):
+
+```bash
+FIBERMAP_SCREENSHOT=out.png FIBERMAP_OPEN=fixtures/sample_fiber.kmz FIBERMAP_SCENE=select cargo run
+```
+
+`FIBERMAP_SCENE` is one of `select`, `clean`, `cleaned`, `style`, `export`.
+
+CI (`.github/workflows/build.yml`) tests and lints on macOS and Windows, builds a DMG and an MSI,
+runs `cargo audit` and `cargo deny`, and attaches a CycloneDX SBOM.
+
+## UI structure
+
+```
+src/ui/
+  theme.rs         colors, spacing, type (one place)
+  components.rs    reusable widgets: buttons, cards, sections, kv tables, toggles, pickers, toasts…
+  toolbar.rs       New / Open / Save / Save As / Import, project name, unsaved indicator
+  layers_panel.rs  layer cards (visibility, rename, zoom, remove, metrics), last-import summary
+  inspector.rs     Clean / Style / Export tabs + selected-feature card
+  map_view.rs      map texture, pan/zoom/select/draw input, zoom controls, legend, scale bar
+  statusbar.rs     counts, cursor position, zoom
+  dialogs.rs       native file dialogs wired to actions
+src/app.rs         application state and all actions (no drawing)
+src/tasks.rs       import/save/open/export on worker threads
+src/render.rs      tiny-skia renderer + hit testing
+src/viewport.rs    Web Mercator math
+```
+
+Every action has a tooltip. Panels only compose `components.rs`; add new widgets there.
 
 ## Security model (bank IT review)
 
-- **No network.** No HTTP plugin, no updater, no shell plugin (`deny.toml` bans them from the
-  dependency tree). CSP is `default-src 'self'`; the only extra origins are Tauri's own `ipc:` and
-  `asset:` schemes for the local basemap file.
+- **No network.** No HTTP client anywhere (`deny.toml` bans networking crates from the dependency tree).
 - **Hostile KML/KMZ.** DOCTYPE/entities rejected (no XXE). `NetworkLink` and remote `href`s are
   reported in the import summary and never fetched. KMZ limits: 2,000 entries, 2 GiB total,
   200:1 ratio, no path traversal. 512 MiB cap on any KML document.
 - **Export hygiene.** Exports carry only name, folder, class, style, geometry. `ExtendedData`,
-  descriptions, source paths, author and document metadata are stripped. PNGs are re-encoded in
-  Rust so browser metadata chunks never survive. Only file *names* (never paths) are stored.
+  descriptions, source paths, author and document metadata are stripped. Only file *names* are stored.
 - **Least privilege.** Per-user install, reads only user-picked files, writes only where the user
   chooses. Every edit is appended to an audit log stored in the project file.
 
-## Layout
-
-```
-src-tauri/src/
-  kml/        parser + KMZ reader + sanitizer
-  geom/       repair, dedupe, merge, simplify, footprint, clip, metrics, Albers (EPSG:5070)
-  store/      GeoPackage read/write, WKB codec
-  export/     KMZ, GeoJSON, SVG, PDF
-  lib.rs      Tauri commands and app state
-src/          React UI (MapView, LayerPanel, CleanupPanel, ExportPanel)
-fixtures/     synthetic sample_fiber.kmz used by the end-to-end test
-```
-
 ## Roadmap (from the plan)
 
-- Phase 1 (this): CIM workflow. **Done:** import, cleanup, classify, style, footprint, clip,
-  metrics, GeoPackage, PNG/PDF/SVG/KMZ/GeoJSON export, offline basemap hook, CI matrix.
-  **Open:** fuzz target in CI, TIGER boundaries + per-state/county miles, labels (needs local
-  glyphs), Authenticode certificate, acceptance targets measured on real provider files.
+- Phase 1 (this): CIM workflow. **Open:** fuzz target in CI, offline basemap tiles, TIGER
+  boundaries + per-state/county miles, map labels, Authenticode certificate, acceptance targets
+  measured on real provider files.
 - Phase 2: FCC BDC import (polars), H3 r8 aggregation, overlap matrix.
 - Phase 3: entity model, acquisitions, carve-outs, scenarios, diff map.
 - Phase 4: fuzzing, signing, SBOM packet, optional project encryption, pilot.

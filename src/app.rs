@@ -1,0 +1,539 @@
+//! Application state and the per-frame update. UI drawing lives in `ui/`.
+
+use crate::export::pdf::{LegendEntry, PdfLayout};
+use crate::geom::{self, CleanupOptions, CleanupReport, Metrics};
+use crate::model::{Coord, Geometry, ImportReport, Layer, Project, RouteClass, Style};
+use crate::tasks::{TaskResult, Tasks};
+use crate::ui::components::NoticeKind;
+use crate::viewport::Viewport;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tool {
+    Pan,
+    DrawClip,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InspectorTab {
+    Clean,
+    Style,
+    Export,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Slide,
+    Letter,
+}
+
+pub struct ClassSpec {
+    pub id: RouteClass,
+    pub label: &'static str,
+    pub color: &'static str,
+    pub width: f32,
+}
+
+pub const CLASSES: [ClassSpec; 6] = [
+    ClassSpec { id: RouteClass::LongHaul, label: "Long haul", color: "#d62828", width: 3.0 },
+    ClassSpec { id: RouteClass::Metro, label: "Metro", color: "#1d4ed8", width: 2.0 },
+    ClassSpec { id: RouteClass::Lateral, label: "Lateral", color: "#059669", width: 1.5 },
+    ClassSpec { id: RouteClass::Planned, label: "Planned", color: "#9333ea", width: 2.0 },
+    ClassSpec { id: RouteClass::Footprint, label: "Footprint", color: "#f59e0b", width: 1.5 },
+    ClassSpec { id: RouteClass::Unclassified, label: "Unclassified", color: "#6b7280", width: 1.5 },
+];
+
+pub fn class_spec(c: RouteClass) -> &'static ClassSpec {
+    CLASSES.iter().find(|s| s.id == c).unwrap_or(&CLASSES[5])
+}
+
+pub struct Notice {
+    pub kind: NoticeKind,
+    pub text: String,
+    pub at: Instant,
+}
+
+pub struct ExportSettings {
+    pub title: String,
+    pub subtitle: String,
+    pub source: String,
+    pub page: Page,
+    pub scale: f32,
+}
+
+pub struct FiberMapApp {
+    pub project: Project,
+    pub path: Option<PathBuf>,
+    pub dirty: bool,
+    pub active_layer: Option<u64>,
+    pub selected: Option<(u64, u64)>,
+    pub viewport: Viewport,
+    pub map_dirty: bool,
+    pub tool: Tool,
+    pub draw_ring: Vec<Coord>,
+    pub tab: InspectorTab,
+    pub notice: Option<Notice>,
+    pub tasks: Tasks,
+    pub cleanup: CleanupOptions,
+    pub last_cleanup: Option<CleanupReport>,
+    pub last_import: Vec<(String, ImportReport)>,
+    pub export: ExportSettings,
+    pub footprint_concavity: f64,
+    pub footprint_color: String,
+    pub rule_text: String,
+    pub rule_class: RouteClass,
+    pub rename_text: String,
+    pub metrics: HashMap<u64, Metrics>,
+    pub cursor: Option<Coord>,
+    pub confirm: Option<Confirm>,
+    pub renaming_layer: Option<(u64, String)>,
+}
+
+pub enum Confirm {
+    RemoveLayer(u64),
+    NewProject,
+    OpenProject,
+    DeleteSameName(u64, String, usize),
+}
+
+impl Default for FiberMapApp {
+    fn default() -> Self {
+        FiberMapApp {
+            project: Project { name: "Untitled deal".into(), ..Default::default() },
+            path: None,
+            dirty: false,
+            active_layer: None,
+            selected: None,
+            viewport: Viewport::default(),
+            map_dirty: true,
+            tool: Tool::Pan,
+            draw_ring: Vec::new(),
+            tab: InspectorTab::Clean,
+            notice: None,
+            tasks: Tasks::default(),
+            cleanup: CleanupOptions::default(),
+            last_cleanup: None,
+            last_import: Vec::new(),
+            export: ExportSettings {
+                title: "Untitled deal".into(),
+                subtitle: String::new(),
+                source: "Source: company KMZ files. Prepared with FiberMap.".into(),
+                page: Page::Slide,
+                scale: 3.0,
+            },
+            footprint_concavity: 2.0,
+            footprint_color: "#f59e0b".into(),
+            rule_text: String::new(),
+            rule_class: RouteClass::Metro,
+            rename_text: String::new(),
+            metrics: HashMap::new(),
+            cursor: None,
+            confirm: None,
+            renaming_layer: None,
+        }
+    }
+}
+
+impl FiberMapApp {
+    pub fn notify(&mut self, kind: NoticeKind, text: impl Into<String>) {
+        self.notice = Some(Notice { kind, text: text.into(), at: Instant::now() });
+    }
+
+    /// Call after any edit to features: refreshes metrics and the map.
+    pub fn changed(&mut self) {
+        self.dirty = true;
+        self.map_dirty = true;
+        self.metrics.clear();
+        for l in &self.project.layers {
+            self.metrics.insert(l.id, geom::metrics(&l.features));
+        }
+        if let Some(a) = self.active_layer {
+            if self.project.layer(a).is_none() {
+                self.active_layer = self.project.layers.first().map(|l| l.id);
+            }
+        }
+        if let Some((lid, fid)) = self.selected {
+            if !self.project.layer(lid).map(|l| l.features.iter().any(|f| f.id == fid)).unwrap_or(false) {
+                self.selected = None;
+            }
+        }
+    }
+
+    pub fn metrics_for(&self, layer: u64) -> Option<&Metrics> {
+        self.metrics.get(&layer)
+    }
+
+    pub fn active(&self) -> Option<&Layer> {
+        self.active_layer.and_then(|id| self.project.layer(id))
+    }
+
+    pub fn layer_bounds(&self, id: u64) -> Option<[f64; 4]> {
+        self.project.layer(id).and_then(|l| crate::model_iter::bounds(l.features.iter().map(|f| &f.geometry)))
+    }
+
+    pub fn all_bounds(&self) -> Option<[f64; 4]> {
+        crate::model_iter::bounds(self.project.layers.iter().flat_map(|l| l.features.iter().map(|f| &f.geometry)))
+    }
+
+    pub fn zoom_to(&mut self, b: Option<[f64; 4]>) {
+        if let Some(b) = b {
+            self.viewport.fit_bounds(b, 48.0);
+            self.map_dirty = true;
+        }
+    }
+
+    pub fn selected_feature(&self) -> Option<&crate::model::Feature> {
+        let (lid, fid) = self.selected?;
+        self.project.layer(lid)?.features.iter().find(|f| f.id == fid)
+    }
+
+    pub fn used_classes(&self) -> Vec<RouteClass> {
+        let mut v: Vec<RouteClass> = Vec::new();
+        for l in self.project.layers.iter().filter(|l| l.visible) {
+            for f in &l.features {
+                if !v.contains(&f.class) {
+                    v.push(f.class);
+                }
+            }
+        }
+        v.sort_by_key(|c| CLASSES.iter().position(|s| s.id == *c));
+        v
+    }
+
+    pub fn legend(&self) -> Vec<LegendEntry> {
+        self.used_classes()
+            .into_iter()
+            .map(|c| {
+                let s = class_spec(c);
+                LegendEntry { label: s.label.into(), color: s.color.into(), width: s.width, is_fill: c == RouteClass::Footprint }
+            })
+            .collect()
+    }
+
+    pub fn pdf_layout(&self) -> PdfLayout {
+        PdfLayout {
+            title: self.export.title.clone(),
+            subtitle: self.export.subtitle.clone(),
+            source_note: self.export.source.clone(),
+            page: match self.export.page {
+                Page::Slide => "slide".into(),
+                Page::Letter => "letter".into(),
+            },
+            legend: self.legend(),
+            meters_per_pixel: 0.0,
+            png_width_px: 0,
+            png_height_px: 0,
+        }
+    }
+
+    pub fn visible_layers(&self) -> Vec<Layer> {
+        self.project.layers.iter().filter(|l| l.visible).cloned().collect()
+    }
+
+    // ---- actions --------------------------------------------------------
+
+    pub fn import(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.extension().map(|e| matches!(e.to_string_lossy().to_ascii_lowercase().as_str(), "kml" | "kmz")).unwrap_or(false)).collect();
+        if paths.is_empty() {
+            self.notify(NoticeKind::Warn, "Only .kmz and .kml files can be imported");
+            return;
+        }
+        self.tasks.import(ctx.clone(), paths);
+    }
+
+    pub fn run_cleanup(&mut self) {
+        let Some(id) = self.active_layer else { return };
+        let opts = self.cleanup.clone();
+        if let Some(l) = self.project.layer_mut(id) {
+            let rep = geom::cleanup(&mut l.features, &opts);
+            let name = l.name.clone();
+            self.project.log(format!("cleanup '{name}': {} → {} features, {} merged, {} duplicates removed", rep.before, rep.after, rep.merged_segments, rep.removed_duplicates));
+            let msg = format!("Cleanup done: {} features (was {})", rep.after, rep.before);
+            self.last_cleanup = Some(rep);
+            self.changed();
+            self.notify(NoticeKind::Ok, msg);
+        }
+    }
+
+    pub fn auto_classify(&mut self) {
+        let Some(id) = self.active_layer else { return };
+        let mut n = 0;
+        if let Some(l) = self.project.layer_mut(id) {
+            for f in l.features.iter_mut() {
+                let c = crate::kml::parser::classify(&f.name, &f.folder);
+                if c != f.class {
+                    f.class = c;
+                    n += 1;
+                }
+            }
+        }
+        self.project.log(format!("auto-classified {n} features in layer {id}"));
+        self.changed();
+        self.notify(NoticeKind::Ok, format!("{n} features classified from folder and name keywords"));
+    }
+
+    pub fn apply_rule(&mut self) {
+        let Some(id) = self.active_layer else { return };
+        let needle = self.rule_text.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return;
+        }
+        let cls = self.rule_class;
+        let mut n = 0;
+        if let Some(l) = self.project.layer_mut(id) {
+            for f in l.features.iter_mut() {
+                if format!("{} {}", f.folder, f.name).to_ascii_lowercase().contains(&needle) && f.class != cls {
+                    f.class = cls;
+                    n += 1;
+                }
+            }
+        }
+        self.project.log(format!("rule '{needle}' → {} on {n} features", cls.as_str()));
+        self.rule_text.clear();
+        self.changed();
+        self.notify(NoticeKind::Ok, format!("{n} features set to {}", class_spec(cls).label));
+    }
+
+    pub fn apply_palette(&mut self) {
+        let Some(id) = self.active_layer else { return };
+        if let Some(l) = self.project.layer_mut(id) {
+            for f in l.features.iter_mut() {
+                let s = class_spec(f.class);
+                f.style = Style { stroke: s.color.into(), width: s.width, fill: s.color.into(), fill_opacity: if f.class == RouteClass::Footprint { 0.3 } else { 0.25 } };
+            }
+        }
+        self.project.log(format!("applied class palette to layer {id}"));
+        self.changed();
+        self.notify(NoticeKind::Ok, "Palette applied by class");
+    }
+
+    pub fn style_class(&mut self, cls: RouteClass, stroke: Option<String>, width: Option<f32>) {
+        let Some(id) = self.active_layer else { return };
+        if let Some(l) = self.project.layer_mut(id) {
+            for f in l.features.iter_mut().filter(|f| f.class == cls) {
+                if let Some(s) = &stroke {
+                    f.style.stroke = s.clone();
+                    f.style.fill = s.clone();
+                }
+                if let Some(w) = width {
+                    f.style.width = w;
+                }
+            }
+        }
+        self.changed();
+    }
+
+    pub fn build_footprint(&mut self) {
+        let Some(id) = self.active_layer else { return };
+        let (src, fp) = match self.project.layer(id) {
+            Some(l) => (l.name.clone(), geom::footprint(&l.features, self.footprint_concavity)),
+            None => return,
+        };
+        let Some(geometry) = fp else {
+            self.notify(NoticeKind::Err, "Not enough vertices to build a footprint");
+            return;
+        };
+        let lid = self.project.alloc_id();
+        let fid = self.project.alloc_id();
+        let color = self.footprint_color.clone();
+        self.project.layers.push(Layer {
+            id: lid,
+            name: format!("{src} footprint"),
+            source: src.clone(),
+            visible: true,
+            features: vec![crate::model::Feature {
+                id: fid,
+                name: format!("{src} footprint"),
+                folder: String::new(),
+                class: RouteClass::Footprint,
+                geometry,
+                style: Style { stroke: color.clone(), width: 1.5, fill: color, fill_opacity: 0.3 },
+                visible: true,
+            }],
+        });
+        // Keep footprints under route layers.
+        let n = self.project.layers.len();
+        self.project.layers.swap(0, n - 1);
+        self.project.log(format!("footprint built from '{src}'"));
+        self.changed();
+        self.notify(NoticeKind::Ok, "Footprint layer added");
+    }
+
+    pub fn finish_clip(&mut self) {
+        let ring: Vec<Coord> = std::mem::take(&mut self.draw_ring);
+        self.tool = Tool::Pan;
+        if ring.len() < 3 {
+            self.map_dirty = true;
+            return;
+        }
+        let Some(id) = self.active_layer else { return };
+        let mut closed = ring.clone();
+        closed.push(ring[0]);
+        let removed = self.project.layer_mut(id).map(|l| geom::clip_to_polygon(&mut l.features, &[closed])).unwrap_or(0);
+        self.project.log(format!("clipped layer {id}: {removed} features removed"));
+        self.changed();
+        self.notify(NoticeKind::Ok, format!("Clipped to market: {removed} features removed"));
+    }
+
+    pub fn delete_selected(&mut self) {
+        let Some((lid, fid)) = self.selected else { return };
+        if let Some(l) = self.project.layer_mut(lid) {
+            l.features.retain(|f| f.id != fid);
+        }
+        self.project.log(format!("deleted feature {fid}"));
+        self.selected = None;
+        self.changed();
+    }
+
+    pub fn delete_same_name(&mut self, lid: u64, name: &str) {
+        let mut n = 0;
+        if let Some(l) = self.project.layer_mut(lid) {
+            let before = l.features.len();
+            l.features.retain(|f| f.name != name);
+            n = before - l.features.len();
+        }
+        self.project.log(format!("deleted {n} features named '{name}'"));
+        self.selected = None;
+        self.changed();
+        self.notify(NoticeKind::Ok, format!("Deleted {n} features"));
+    }
+
+    pub fn set_selected_class(&mut self, cls: RouteClass) {
+        let Some((lid, fid)) = self.selected else { return };
+        if let Some(f) = self.project.layer_mut(lid).and_then(|l| l.features.iter_mut().find(|f| f.id == fid)) {
+            f.class = cls;
+        }
+        self.changed();
+    }
+
+    pub fn rename_selected(&mut self) {
+        let Some((lid, fid)) = self.selected else { return };
+        let name = self.rename_text.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(f) = self.project.layer_mut(lid).and_then(|l| l.features.iter_mut().find(|f| f.id == fid)) {
+            f.name = name;
+        }
+        self.rename_text.clear();
+        self.changed();
+    }
+
+    pub fn remove_layer(&mut self, id: u64) {
+        self.project.layers.retain(|l| l.id != id);
+        self.project.log(format!("removed layer {id}"));
+        self.changed();
+    }
+
+    pub fn new_project(&mut self) {
+        self.project = Project { name: "Untitled deal".into(), ..Default::default() };
+        self.project.log("project created");
+        self.path = None;
+        self.active_layer = None;
+        self.selected = None;
+        self.last_cleanup = None;
+        self.last_import.clear();
+        self.export.title = self.project.name.clone();
+        self.changed();
+        self.dirty = false;
+    }
+
+    /// Click on the map: select the nearest feature (lines and points win over polygons).
+    pub fn pick(&mut self, sx: f64, sy: f64) {
+        let mut best: Option<(f64, u64, u64, bool)> = None;
+        for l in self.project.layers.iter().filter(|l| l.visible) {
+            for f in l.features.iter().filter(|f| f.visible) {
+                if let Some(d) = crate::render::hit_distance(&self.viewport, &f.geometry, sx, sy, 7.0) {
+                    let poly = matches!(f.geometry, Geometry::Polygon(_));
+                    let better = match best {
+                        None => true,
+                        Some((bd, _, _, bpoly)) => (bpoly && !poly) || (bpoly == poly && d < bd),
+                    };
+                    if better {
+                        best = Some((d, l.id, f.id, poly));
+                    }
+                }
+            }
+        }
+        self.selected = best.map(|(_, l, f, _)| (l, f));
+        if let Some((l, _)) = self.selected {
+            self.active_layer = Some(l);
+        }
+        self.map_dirty = true;
+    }
+
+    // ---- task results ---------------------------------------------------
+
+    pub fn handle_results(&mut self) {
+        for r in self.tasks.poll() {
+            match r {
+                TaskResult::Imported(results) => {
+                    let mut total = 0;
+                    let mut links = 0;
+                    let mut errors = Vec::new();
+                    let mut new_ids = Vec::new();
+                    self.last_import.clear();
+                    for res in results {
+                        match res {
+                            Ok((name, mut features, report)) => {
+                                let lid = self.project.alloc_id();
+                                for f in features.iter_mut() {
+                                    f.id = self.project.alloc_id();
+                                }
+                                total += features.len();
+                                links += report.network_links_ignored.len() + report.remote_hrefs_ignored.len();
+                                let stem = name.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or_else(|| name.clone());
+                                self.project.log(format!("imported {name} ({} features, {} dropped)", features.len(), report.dropped));
+                                self.project.layers.push(Layer { id: lid, name: stem, source: name.clone(), visible: true, features });
+                                self.last_import.push((name, report));
+                                new_ids.push(lid);
+                            }
+                            Err(e) => errors.push(e.to_string()),
+                        }
+                    }
+                    if let Some(&last) = new_ids.last() {
+                        self.active_layer = Some(last);
+                        self.changed();
+                        let b = crate::model_iter::bounds(self.project.layers.iter().filter(|l| new_ids.contains(&l.id)).flat_map(|l| l.features.iter().map(|f| &f.geometry)));
+                        self.zoom_to(b);
+                    }
+                    if !errors.is_empty() {
+                        self.notify(NoticeKind::Err, format!("Import failed: {}", errors.join("; ")));
+                    } else if links > 0 {
+                        self.notify(NoticeKind::Warn, format!("Imported {total} features. {links} network link{} ignored", if links == 1 { "" } else { "s" }));
+                    } else {
+                        self.notify(NoticeKind::Ok, format!("Imported {total} features"));
+                    }
+                }
+                TaskResult::Saved(Ok(path)) => {
+                    let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                    self.path = Some(path);
+                    self.dirty = false;
+                    self.notify(NoticeKind::Ok, format!("Saved {name}"));
+                }
+                TaskResult::Saved(Err(e)) => self.notify(NoticeKind::Err, format!("Save failed: {e}")),
+                TaskResult::Opened(Ok((project, path))) => {
+                    self.project = project;
+                    self.path = Some(path);
+                    self.active_layer = self.project.layers.first().map(|l| l.id);
+                    self.selected = None;
+                    self.last_cleanup = None;
+                    self.last_import.clear();
+                    self.export.title = self.project.name.clone();
+                    self.changed();
+                    self.dirty = false;
+                    self.zoom_to(self.all_bounds());
+                    self.notify(NoticeKind::Ok, "Project opened");
+                }
+                TaskResult::Opened(Err(e)) => self.notify(NoticeKind::Err, format!("Open failed: {e}")),
+                TaskResult::Exported(Ok((kind, path))) => {
+                    let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                    self.notify(NoticeKind::Ok, format!("{kind} exported: {name}"));
+                }
+                TaskResult::Exported(Err(e)) => self.notify(NoticeKind::Err, format!("Export failed: {e}")),
+            }
+        }
+    }
+}
