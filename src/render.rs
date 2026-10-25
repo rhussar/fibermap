@@ -253,7 +253,7 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
     if let Some((lid, folder)) = &opts.highlight_folder {
         if let Some(l) = layers.iter().find(|l| l.id == *lid) {
             paint.set_color(Color::from_rgba8(0x0f, 0x5f, 0xd7, 70));
-            for f in l.features.iter().filter(|f| &f.folder == folder && f.visible) {
+            for f in l.features.iter().filter(|f| crate::app::folder_matches(&f.folder, folder) && f.visible) {
                 match &f.geometry {
                     Geometry::Point(c) => {
                         let (x, y) = vp.to_screen(*c);

@@ -21,11 +21,11 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
+                muted(ui, "Offline").on_hover_text("No network access. Nothing leaves this machine.");
                 muted(ui, format!("zoom {:.1}", app.viewport.zoom));
                 if let Some(c) = app.cursor {
                     muted(ui, format!("{:.4}, {:.4}", c[1], c[0]));
                 }
-                muted(ui, "Offline").on_hover_text("No network access. Nothing leaves this machine.");
             });
         });
     });

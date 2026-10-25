@@ -22,7 +22,15 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
 
     toolbar::draw(app, ui);
     statusbar::draw(app, ui);
-    egui::Panel::left("layers").exact_size(theme::SIDEBAR_W).resizable(false).frame(theme::panel_frame()).show(ui, |ui| layers_panel::draw(app, ui));
+    if app.sidebar_collapsed {
+        egui::Panel::left("layers").exact_size(40.0).resizable(false).frame(theme::panel_frame_tight()).show(ui, |ui| {
+            if icon_button(ui, "»", "Show the layers panel").clicked() {
+                app.sidebar_collapsed = false;
+            }
+        });
+    } else {
+        egui::Panel::left("layers").exact_size(theme::SIDEBAR_W).resizable(false).frame(theme::panel_frame()).show(ui, |ui| layers_panel::draw(app, ui));
+    }
     egui::Panel::right("inspector").exact_size(theme::INSPECTOR_W).resizable(false).frame(theme::panel_frame()).show(ui, |ui| inspector::draw(app, ui));
     egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| map_view::draw(app, ui));
 
@@ -100,7 +108,7 @@ fn confirm_dialog(app: &mut FiberMapApp, ctx: &egui::Context) {
         Confirm::OpenProject => ("Open project".into(), "Unsaved changes will be lost.".into(), "Open"),
         Confirm::DeleteSameName(_, name, n) => ("Delete features".into(), format!("Delete {n} features named \"{name}\"?"), "Delete"),
         Confirm::DeleteFolder(lid, folder) => {
-            let n = app.project.layer(*lid).map(|l| l.features.iter().filter(|f| &f.folder == folder).count()).unwrap_or(0);
+            let n = app.project.layer(*lid).map(|l| l.features.iter().filter(|f| crate::app::folder_matches(&f.folder, folder)).count()).unwrap_or(0);
             let short = folder.rsplit('/').next().unwrap_or(folder);
             ("Delete folder".into(), format!("Delete all {n} features in \"{short}\"? You can undo this."), "Delete")
         }

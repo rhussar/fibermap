@@ -94,6 +94,11 @@ pub fn short_folder_names(paths: &[String]) -> Vec<String> {
     }
 }
 
+/// True when a feature's folder path is `folder` itself or lies beneath it.
+pub fn folder_matches(feature_folder: &str, folder: &str) -> bool {
+    feature_folder == folder || (!folder.is_empty() && feature_folder.len() > folder.len() && feature_folder.starts_with(folder) && feature_folder.as_bytes()[folder.len()] == b'/')
+}
+
 pub fn class_spec(c: RouteClass) -> &'static ClassSpec {
     CLASSES.iter().find(|s| s.id == c).unwrap_or(&CLASSES[5])
 }
@@ -155,6 +160,9 @@ pub struct FiberMapApp {
     pub legend_hidden: bool,
     /// When the view last moved; renders are cheaper while the user is still panning or zooming.
     pub last_view_change: Instant,
+    pub sidebar_collapsed: bool,
+    pub show_zoom_controls: bool,
+    pub show_scale_bar: bool,
 }
 
 pub const UNDO_DEPTH: usize = 30;
@@ -221,6 +229,9 @@ impl Default for FiberMapApp {
             expanded_folders: std::collections::HashSet::new(),
             legend_hidden: false,
             last_view_change: Instant::now(),
+            sidebar_collapsed: false,
+            show_zoom_controls: true,
+            show_scale_bar: true,
         }
     }
 }
@@ -363,7 +374,7 @@ impl FiberMapApp {
             }
         }
         if let Some((lid, folder)) = &self.selected_folder {
-            if !self.project.layer(*lid).map(|l| l.features.iter().any(|f| &f.folder == folder)).unwrap_or(false) {
+            if !self.project.layer(*lid).map(|l| l.features.iter().any(|f| folder_matches(&f.folder, folder))).unwrap_or(false) {
                 self.selected_folder = None;
             }
         }
@@ -387,12 +398,12 @@ impl FiberMapApp {
 
     pub fn folder_bounds(&self, layer_id: u64, folder: &str) -> Option<[f64; 4]> {
         let l = self.project.layer(layer_id)?;
-        crate::model_iter::bounds(l.features.iter().filter(|f| f.folder == folder).map(|f| &f.geometry))
+        crate::model_iter::bounds(l.features.iter().filter(|f| folder_matches(&f.folder, folder)).map(|f| &f.geometry))
     }
 
     pub fn folder_metrics(&self, layer_id: u64, folder: &str) -> Option<Metrics> {
         let l = self.project.layer(layer_id)?;
-        let fs: Vec<crate::model::Feature> = l.features.iter().filter(|f| f.folder == folder).cloned().collect();
+        let fs: Vec<crate::model::Feature> = l.features.iter().filter(|f| folder_matches(&f.folder, folder)).cloned().collect();
         Some(geom::metrics(&fs))
     }
 
@@ -538,7 +549,7 @@ impl FiberMapApp {
 
     pub fn folder_set_visible(&mut self, layer_id: u64, folder: &str, visible: bool) {
         if let Some(l) = self.project.layer_mut(layer_id) {
-            for f in l.features.iter_mut().filter(|f| f.folder == folder) {
+            for f in l.features.iter_mut().filter(|f| folder_matches(&f.folder, folder)) {
                 f.visible = visible;
             }
         }
@@ -549,7 +560,7 @@ impl FiberMapApp {
         self.checkpoint(format!("set folder '{folder}' to {}", class_spec(class).label));
         let mut n = 0;
         if let Some(l) = self.project.layer_mut(layer_id) {
-            for f in l.features.iter_mut().filter(|f| f.folder == folder) {
+            for f in l.features.iter_mut().filter(|f| folder_matches(&f.folder, folder)) {
                 f.class = class;
                 n += 1;
             }
@@ -563,7 +574,7 @@ impl FiberMapApp {
         let mut n = 0;
         if let Some(l) = self.project.layer_mut(layer_id) {
             let before = l.features.len();
-            l.features.retain(|f| f.folder != folder);
+            l.features.retain(|f| !folder_matches(&f.folder, folder));
             n = before - l.features.len();
         }
         self.project.log(format!("deleted folder '{folder}' ({n} features)"));

@@ -9,8 +9,6 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     egui::Panel::top("toolbar").frame(frame).show_separator_line(true).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(RichText::new("FiberMap").strong().size(16.0));
-            ui.add_space(12.0);
             if button(ui, "New", "Start an empty project").clicked() {
                 if app.dirty { app.confirm = Some(Confirm::NewProject) } else { app.new_project() }
             }

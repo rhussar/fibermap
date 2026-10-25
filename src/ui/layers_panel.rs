@@ -6,7 +6,14 @@ use crate::model::RouteClass;
 use egui::RichText;
 
 pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
-    ui.label(RichText::new("Layers").strong().size(15.0));
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Layers").strong().size(15.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if icon_button(ui, "«", "Hide the layers panel").clicked() {
+                app.sidebar_collapsed = true;
+            }
+        });
+    });
     ui.add_space(theme::GAP);
 
     if app.project.layers.is_empty() {
@@ -36,11 +43,13 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     let mut activate = false;
 
     card(ui, active && visible, |ui| {
-        // Header: eye, name (truncating), then nothing else; actions are in the right-click menu.
+        // Header: name (truncating) with the eye on the right; actions are in the right-click menu.
         ui.horizontal(|ui| {
-            if eye_button(ui, visible, if visible { "Hide this layer" } else { "Show this layer" }) {
-                toggle_visible = true;
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if eye_button(ui, visible, if visible { "Hide this layer" } else { "Show this layer" }) {
+                    toggle_visible = true;
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             if let Some((_, text)) = app.renaming_layer.as_mut().filter(|(rid, _)| *rid == id) {
                 let r = ui.add(egui::TextEdit::singleline(text).desired_width(ui.available_width()));
                 r.request_focus();
@@ -77,16 +86,19 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
                 });
                 label.on_hover_text("Click to work on this layer. Double-click to rename. Right-click for more.");
             }
+                });
+            });
         });
         if !visible {
             return; // hidden layers collapse to their title row
         }
         let stats_top = ui.cursor().top();
-        let mut meta = format!("{} features", group(count));
+        ui.spacing_mut().item_spacing.y = 2.0;
+        muted(ui, format!("{} features", group(count))).on_hover_text(format!("From {source}"));
         if let Some(m) = &metrics {
-            meta.push_str(&format!(" · {} vertices", group(m.vertices)));
+            muted(ui, format!("{} vertices", group(m.vertices)));
         }
-        muted(ui, meta).on_hover_text(format!("From {source}"));
+        ui.spacing_mut().item_spacing.y = theme::GAP;
         if let Some(m) = &metrics {
             let mut rows: Vec<(String, String)> = Vec::new();
             if m.total_miles > 0.0 {
@@ -157,15 +169,49 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     }
 }
 
-/// KML folders inside the active layer, as plain rows: chevron (expand), checkbox (show/hide), name,
-/// count. Click a name to select the folder; the inspector then acts on all of it.
+/// One node of the folder tree built from the layer's folder paths.
+struct Node {
+    path: String,
+    name: String,
+    count: usize,
+    visible: usize,
+    children: Vec<Node>,
+}
+
+fn build_tree(list: &[(String, usize, usize, bool)]) -> Vec<Node> {
+    let mut roots: Vec<Node> = Vec::new();
+    for (path, count, vis, _) in list {
+        let segs: Vec<&str> = if path.is_empty() { vec![""] } else { path.split('/').collect() };
+        let mut level = &mut roots;
+        let mut acc = String::new();
+        for (i, seg) in segs.iter().enumerate() {
+            if i > 0 {
+                acc.push('/');
+            }
+            acc.push_str(seg);
+            let pos = match level.iter().position(|n| n.path == acc) {
+                Some(p) => p,
+                None => {
+                    level.push(Node { path: acc.clone(), name: if seg.is_empty() { "(no folder)".into() } else { seg.to_string() }, count: 0, visible: 0, children: Vec::new() });
+                    level.len() - 1
+                }
+            };
+            level[pos].count += count;
+            level[pos].visible += vis;
+            level = &mut level[pos].children;
+        }
+    }
+    roots
+}
+
+/// KML folders inside the active layer as a tree: chevron (expand), checkbox (show/hide), name,
+/// count. A parent's checkbox applies to everything beneath it. Click a name to select the folder.
 fn folders(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     let list = app.folders(id);
     if list.len() < 2 && list.first().map(|f| f.0.is_empty()).unwrap_or(true) {
         return;
     }
-    let paths: Vec<String> = list.iter().map(|f| f.0.clone()).collect();
-    let names = crate::app::short_folder_names(&paths);
+    let tree = build_tree(&list);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -180,86 +226,22 @@ fn folders(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     if !app.folders_open {
         return;
     }
-    let mut set_visible: Option<(String, bool)> = None;
-    let mut select: Option<String> = None;
-    let mut toggle_expand: Option<String> = None;
-    let mut select_feature: Option<u64> = None;
+    let mut acts = Acts::default();
     ui.spacing_mut().item_spacing.y = 0.0;
-    for ((folder, count, vis, shown), short) in list.iter().zip(&names) {
-        let display = if short.is_empty() { "(no folder)" } else { short.as_str() };
-        let selected = app.selected_folder.as_ref().map(|(l, f)| *l == id && f == folder).unwrap_or(false);
-        let expanded = app.expanded_folders.contains(&(id, folder.clone()));
-        let row_h = 24.0;
-        let (row_rect, _) = ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), row_h), egui::Sense::hover());
-        if selected {
-            ui.painter().rect_filled(row_rect, 4.0, theme::ACCENT_SOFT);
-        }
-        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(row_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        row.spacing_mut().item_spacing.x = 2.0;
-        if chevron(&mut row, expanded, "Show the features in this folder") {
-            toggle_expand = Some(folder.clone());
-        }
-        let mut v = *shown;
-        if row.checkbox(&mut v, "").on_hover_text(if *shown { "Hide this folder" } else { "Show this folder" }).changed() {
-            set_visible = Some((folder.clone(), v));
-        }
-        row.add_space(4.0);
-        row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |row| {
-            muted(row, if vis == count { group(*count) } else { format!("{}/{}", group(*vis), group(*count)) });
-            row.add_space(4.0);
-            row.with_layout(egui::Layout::left_to_right(egui::Align::Center), |row| {
-                let text = if selected { RichText::new(display).strong() } else if *shown { RichText::new(display) } else { RichText::new(display).color(theme::MUTED) };
-                let r = row.add(egui::Label::new(text).truncate().sense(egui::Sense::click()));
-                if r.clicked() {
-                    select = Some(folder.clone());
-                }
-                if r.double_clicked() {
-                    toggle_expand = Some(folder.clone());
-                }
-                r.on_hover_text(if folder.is_empty() { "Features outside any folder. Click to select, double-click to expand.".to_string() } else { format!("{folder}\nClick to select, double-click to expand.") });
-            });
-        });
-        if expanded {
-            let feats: Vec<(u64, String)> = app
-                .project
-                .layer(id)
-                .map(|l| l.features.iter().filter(|f| &f.folder == folder).take(300).map(|f| (f.id, f.name.clone())).collect())
-                .unwrap_or_default();
-            let more = count.saturating_sub(feats.len());
-            for (fid, name) in feats {
-                let is_sel = app.selected == Some((id, fid));
-                let (frow, _) = ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), 22.0), egui::Sense::hover());
-                if is_sel {
-                    ui.painter().rect_filled(frow, 4.0, theme::ACCENT_SOFT);
-                }
-                let mut fr = ui.new_child(egui::UiBuilder::new().max_rect(frow).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                fr.add_space(46.0);
-                let label = if name.is_empty() { "(unnamed)".to_string() } else { name };
-                let r = fr.add(egui::Label::new(RichText::new(label).size(12.5)).truncate().sense(egui::Sense::click()));
-                if r.clicked() {
-                    select_feature = Some(fid);
-                }
-                r.on_hover_text("Click to select and zoom to this feature");
-            }
-            if more > 0 {
-                ui.horizontal(|ui| {
-                    ui.add_space(46.0);
-                    muted(ui, format!("… and {} more", group(more)));
-                });
-            }
-        }
+    for n in &tree {
+        folder_rows(app, ui, id, n, 0, &mut acts);
     }
     ui.spacing_mut().item_spacing.y = theme::GAP;
-    if let Some((f, v)) = set_visible {
+    if let Some((f, v)) = acts.set_visible {
         app.folder_set_visible(id, &f, v);
     }
-    if let Some(f) = toggle_expand {
+    if let Some(f) = acts.toggle_expand {
         let key = (id, f);
         if !app.expanded_folders.remove(&key) {
             app.expanded_folders.insert(key);
         }
     }
-    if let Some(f) = select {
+    if let Some(f) = acts.select {
         let already = app.selected_folder.as_ref().map(|(l, x)| *l == id && *x == f).unwrap_or(false);
         if already {
             app.select_folder(None);
@@ -269,9 +251,86 @@ fn folders(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
             app.zoom_to(b);
         }
     }
-    if let Some(fid) = select_feature {
+    if let Some(fid) = acts.select_feature {
         let b = app.feature_bounds(id, fid);
         app.select_feature(Some((id, fid)));
         app.zoom_to(b);
+    }
+}
+
+#[derive(Default)]
+struct Acts {
+    set_visible: Option<(String, bool)>,
+    select: Option<String>,
+    toggle_expand: Option<String>,
+    select_feature: Option<u64>,
+}
+
+fn folder_rows(app: &FiberMapApp, ui: &mut egui::Ui, id: u64, n: &Node, depth: usize, acts: &mut Acts) {
+    let indent = 18.0 * depth as f32;
+    let selected = app.selected_folder.as_ref().map(|(l, f)| *l == id && *f == n.path).unwrap_or(false);
+    let expanded = app.expanded_folders.contains(&(id, n.path.clone()));
+    let shown = n.visible > 0;
+    let row_h = 24.0;
+    let (row_rect, _) = ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), row_h), egui::Sense::hover());
+    if selected {
+        ui.painter().rect_filled(row_rect, 4.0, theme::ACCENT_SOFT);
+    }
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(row_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    row.spacing_mut().item_spacing.x = 2.0;
+    row.add_space(indent);
+    let has_children = !n.children.is_empty();
+    if chevron(&mut row, expanded, if has_children { "Show subfolders" } else { "Show the features in this folder" }) {
+        acts.toggle_expand = Some(n.path.clone());
+    }
+    let mut v = shown;
+    if row.checkbox(&mut v, "").on_hover_text(if shown { "Hide this folder" } else { "Show this folder" }).changed() {
+        acts.set_visible = Some((n.path.clone(), v));
+    }
+    row.add_space(4.0);
+    row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |row| {
+        muted(row, if n.visible == n.count { group(n.count) } else { format!("{}/{}", group(n.visible), group(n.count)) });
+        row.add_space(4.0);
+        row.with_layout(egui::Layout::left_to_right(egui::Align::Center), |row| {
+            let text = if selected { RichText::new(&n.name).strong() } else if shown { RichText::new(&n.name) } else { RichText::new(&n.name).color(theme::MUTED) };
+            let r = row.add(egui::Label::new(text).truncate().sense(egui::Sense::click()));
+            if r.clicked() {
+                acts.select = Some(n.path.clone());
+            }
+            if r.double_clicked() {
+                acts.toggle_expand = Some(n.path.clone());
+            }
+            r.on_hover_text(if n.path.is_empty() { "Features outside any folder. Click to select, double-click to expand.".to_string() } else { format!("{}\nClick to select, double-click to expand.", n.path) });
+        });
+    });
+    if !expanded {
+        return;
+    }
+    for c in &n.children {
+        folder_rows(app, ui, id, c, depth + 1, acts);
+    }
+    // Features that sit directly in this folder (not in a subfolder).
+    let feats: Vec<(u64, String)> = app.project.layer(id).map(|l| l.features.iter().filter(|f| f.folder == n.path).take(300).map(|f| (f.id, f.name.clone())).collect()).unwrap_or_default();
+    let direct = app.project.layer(id).map(|l| l.features.iter().filter(|f| f.folder == n.path).count()).unwrap_or(0);
+    for (fid, name) in feats {
+        let is_sel = app.selected == Some((id, fid));
+        let (frow, _) = ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), 22.0), egui::Sense::hover());
+        if is_sel {
+            ui.painter().rect_filled(frow, 4.0, theme::ACCENT_SOFT);
+        }
+        let mut fr = ui.new_child(egui::UiBuilder::new().max_rect(frow).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        fr.add_space(indent + 46.0);
+        let label = if name.is_empty() { "(unnamed)".to_string() } else { name };
+        let r = fr.add(egui::Label::new(RichText::new(label).size(12.5)).truncate().sense(egui::Sense::click()));
+        if r.clicked() {
+            acts.select_feature = Some(fid);
+        }
+        r.on_hover_text("Click to select and zoom to this feature");
+    }
+    if direct > 300 {
+        ui.horizontal(|ui| {
+            ui.add_space(indent + 46.0);
+            muted(ui, format!("… and {} more", group(direct - 300)));
+        });
     }
 }

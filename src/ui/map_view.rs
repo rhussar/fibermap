@@ -155,23 +155,28 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
     let ctx = ui.ctx().clone();
     place_labels(app, ui, rect);
     basemap_switcher(app, ui, rect);
-    // Zoom controls (top-left).
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.min + Vec2::splat(12.0), Vec2::new(52.0, 120.0))));
-    overlay(&mut child, |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        if icon_button(ui, "+", "Zoom in  (scroll or pinch also works)").clicked() {
-            app.viewport.zoom_at(app.viewport.width / 2.0, app.viewport.height / 2.0, 1.0);
-            app.map_dirty = true;
-        }
-        if icon_button(ui, "−", "Zoom out").clicked() {
-            app.viewport.zoom_at(app.viewport.width / 2.0, app.viewport.height / 2.0, -1.0);
-            app.map_dirty = true;
-        }
-        ui.separator();
-        if icon_button(ui, "Fit", "Fit every visible layer in the window").clicked() {
-            app.zoom_to(app.all_bounds());
-        }
-    });
+    // Zoom controls (top-left): a narrow, centered column.
+    if app.show_zoom_controls {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.min + Vec2::splat(12.0), Vec2::new(40.0, 110.0))));
+        overlay_tight(&mut child, |ui| {
+            ui.set_width(28.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.vertical_centered(|ui| {
+                if icon_button(ui, "+", "Zoom in  (scroll or pinch also works)").clicked() {
+                    app.viewport.zoom_at(app.viewport.width / 2.0, app.viewport.height / 2.0, 1.0);
+                    app.map_dirty = true;
+                }
+                if icon_button(ui, "−", "Zoom out").clicked() {
+                    app.viewport.zoom_at(app.viewport.width / 2.0, app.viewport.height / 2.0, -1.0);
+                    app.map_dirty = true;
+                }
+                ui.separator();
+                if icon_button(ui, "Fit", "Fit every visible layer in the window").clicked() {
+                    app.zoom_to(app.all_bounds());
+                }
+            });
+        });
+    }
 
     // Key: built from the styles actually drawn. Drag to move; − collapses it to a small pill in
     // the bottom-left corner, which expands it again.
@@ -228,6 +233,7 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
     }
 
     // Scale bar (bottom-right).
+    if app.show_scale_bar {
     let mpp = app.viewport.meters_per_pixel();
     let target_px = 110.0;
     let miles = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
@@ -244,6 +250,7 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
     p.line_segment([Pos2::new(x1, y - 5.0), Pos2::new(x1, y + 3.0)], stroke);
     let label = if pick < 1.0 { format!("{pick} mi") } else { format!("{} mi", pick as u32) };
     p.text(Pos2::new((x0 + x1) / 2.0, y - 8.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.0), theme::TEXT);
+    }
 
     // Drawing hint.
     if app.tool == Tool::DrawClip {
@@ -305,14 +312,14 @@ fn place_labels(app: &FiberMapApp, ui: &egui::Ui, rect: Rect) {
 }
 
 /// Basemap theme and layer toggles (top-right).
+/// The map's own menu (top-right "•••"): basemap, what it shows, and which overlays are visible.
 fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
-    let w = 176.0;
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.right() - 12.0 - w, rect.top() + 12.0), Vec2::new(w, 40.0))).layout(egui::Layout::right_to_left(egui::Align::Min)));
+    let w = 44.0;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.right() - 12.0 - w, rect.top() + 12.0), Vec2::new(w, 34.0))).layout(egui::Layout::right_to_left(egui::Align::Min)));
     let before = app.basemap_settings;
-    overlay(&mut child, |ui| {
-        let title = format!("Basemap: {}", app.basemap_settings.theme.label());
-        ui.menu_button(title, |ui| {
-            ui.set_min_width(220.0);
+    overlay_tight(&mut child, |ui| {
+        ui.menu_button(RichText::new("•••").size(13.0).color(theme::TEXT), |ui| {
+            ui.set_min_width(230.0);
             ui.label(RichText::new("Basemap").strong());
             for t in Theme::ALL {
                 ui.radio_value(&mut app.basemap_settings.theme, t, t.label());
@@ -326,10 +333,13 @@ fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
                 toggle(ui, &mut app.basemap_settings.streets, "Streets", "Local streets where a street pack is installed (zoom 12+)");
             });
             ui.separator();
+            ui.label(RichText::new("On the map").strong());
+            toggle(ui, &mut app.show_zoom_controls, "Zoom controls", "The + − Fit buttons");
             let mut show_key = !app.legend_hidden;
-            if toggle(ui, &mut show_key, "Map key", "Expand or collapse the key on the map").changed() {
+            if toggle(ui, &mut show_key, "Key", "Expand or collapse the key").changed() {
                 app.legend_hidden = !show_key;
             }
+            toggle(ui, &mut app.show_scale_bar, "Scale bar", "The mile marker in the corner");
             ui.separator();
             if app.basemap_loading.is_some() {
                 muted(ui, "Loading basemap…");

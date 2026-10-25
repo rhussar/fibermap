@@ -42,11 +42,11 @@ fn folder_card(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     let Some(m) = app.folder_metrics(lid, &folder) else { return };
     let short = folder.rsplit('/').next().unwrap_or(&folder).to_string();
     let display = if short.is_empty() { "(no folder)".to_string() } else { short };
-    let shown = app.project.layer(lid).map(|l| l.features.iter().any(|f| f.folder == folder && f.visible)).unwrap_or(false);
+    let shown = app.project.layer(lid).map(|l| l.features.iter().any(|f| crate::app::folder_matches(&f.folder, &folder) && f.visible)).unwrap_or(false);
     let dominant = {
         let mut counts: std::collections::HashMap<RouteClass, usize> = std::collections::HashMap::new();
         if let Some(l) = app.project.layer(lid) {
-            for f in l.features.iter().filter(|f| f.folder == folder) {
+            for f in l.features.iter().filter(|f| crate::app::folder_matches(&f.folder, &folder)) {
                 *counts.entry(f.class).or_default() += 1;
             }
         }

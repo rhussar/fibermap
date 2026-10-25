@@ -308,6 +308,18 @@ pub fn toast(ctx: &egui::Context, anchor: egui::Rect, kind: NoticeKind, text: &s
         });
 }
 
+/// Like `overlay` with minimal padding, for icon-only chrome.
+pub fn overlay_tight<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 240))
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(5, 4))
+        .shadow(egui::epaint::Shadow { offset: [0, 1], blur: 6, spread: 0, color: Color32::from_black_alpha(20) })
+        .show(ui, add)
+        .inner
+}
+
 /// Rounded white overlay box for map chrome (legend, zoom buttons, scale bar).
 pub fn overlay<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()

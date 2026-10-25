@@ -83,6 +83,10 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_style_of(egui::Theme::Light, style);
 }
 
+pub fn panel_frame_tight() -> egui::Frame {
+    egui::Frame::new().fill(PANEL).inner_margin(Margin::symmetric(6, 12)).stroke(Stroke::NONE)
+}
+
 pub fn panel_frame() -> egui::Frame {
     egui::Frame::new().fill(PANEL).inner_margin(Margin::same(PAD as i8)).stroke(Stroke::NONE)
 }
