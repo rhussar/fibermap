@@ -33,7 +33,7 @@ contain it:
 FIBERMAP_SCREENSHOT=out.png FIBERMAP_OPEN=fixtures/sample_fiber.kmz FIBERMAP_SCENE=select cargo run --features devtools
 ```
 
-`FIBERMAP_SCENE` is one of `select`, `clean`, `cleaned`, `style`, `export`. `FIBERMAP_BASEMAP`
+`FIBERMAP_SCENE` is one of the scenes listed at the top of `src/devtools.rs`. `FIBERMAP_BASEMAP`
 (`light`, `dark`, `row`, `off`) picks the basemap theme and `FIBERMAP_VIEW=lon,lat,zoom` sets the view.
 
 ## Basemap
@@ -69,8 +69,10 @@ python3 -I scripts/build_basemap.py streets --tiger build/basemap_src/tiger -o a
 
 City labels are drawn on screen only. PNG/PDF exports include the basemap but not labels yet.
 
-CI (`.github/workflows/build.yml`) tests and lints on macOS and Windows, builds a DMG and an MSI,
-runs `cargo audit` and `cargo deny`, and attaches a CycloneDX SBOM.
+CI (`.github/workflows/build.yml`) tests and lints on macOS and Windows, builds a DMG and a
+per-user MSI (basemap packs pulled from the `basemap-v1` release), runs `cargo audit` and
+`cargo deny`, and attaches a CycloneDX SBOM. Pushing a `v*` tag puts the installers on a draft
+GitHub release. See `CLAUDE.md` for the release steps.
 
 ## UI structure
 

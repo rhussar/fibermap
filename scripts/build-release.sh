@@ -7,6 +7,7 @@ CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$PWD=/fibermap --remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$HOME=/home"
 cargo build --release --locked "$@"
 BIN=target/release/fibermap; [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+# `strings` is not on Windows runners; the check runs wherever it exists (macOS, Linux, Git Bash with binutils).
 if command -v strings >/dev/null && strings "$BIN" | grep -q "$HOME"; then
   echo "build-machine path leaked into $BIN" >&2; exit 1
 fi
@@ -22,4 +23,6 @@ if ls assets/basemap/*.fmbasemap >/dev/null 2>&1; then
 else
   echo "warning: no basemap packs in assets/basemap (run scripts/fetch_basemap_sources.sh && scripts/build_basemap.py); the app will draw a plain background" >&2
 fi
+# The installer ships the license next to the exe.
+cp LICENSE target/release/LICENSE.txt
 echo "built $BIN"

@@ -42,6 +42,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Fetch basemap packs
+        # The packs (~63 MB) are too big for git; they live on the `basemap-v1` release.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p assets/basemap
+          gh release download basemap-v1 --repo "$GITHUB_REPOSITORY" --pattern '*.fmbasemap' --dir assets/basemap --clobber
+          ls -l assets/basemap
       - run: bash scripts/build-release.sh
       - name: macOS app bundle + DMG
         if: runner.os == 'macOS'
@@ -53,8 +62,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          # cargo-wix drives the WiX 3 toolset; newer runner images no longer preinstall it.
+          if (-not $env:WIX) {
+            choco install wixtoolset --version 3.14.1 -y --no-progress
+            $env:WIX = (Get-ChildItem 'C:\Program Files (x86)' -Filter 'WiX Toolset v3*' | Select-Object -First 1).FullName + '\'
+          }
           cargo install cargo-wix --locked
-          cargo wix --nocapture --output FiberMap.msi
+          # --no-build: package the binary scripts/build-release.sh just built (paths remapped, basemap copied).
+          cargo wix --no-build --nocapture --output FiberMap.msi
           # Authenticode signing: add SIGNTOOL_CERT (base64 PFX) and SIGNTOOL_PASSWORD secrets, then:
           # signtool sign /f cert.pfx /p $env:SIGNTOOL_PASSWORD /tr http://timestamp.digicert.com /td sha256 /fd sha256 FiberMap.msi
       - name: SBOM and checksums

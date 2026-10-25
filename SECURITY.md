@@ -61,7 +61,11 @@ file *names* of imported sources, never paths.
 - CI (`.github/workflows/build.yml`) runs `cargo deny`, `cargo audit`, clippy with warnings as
   errors, and the test suite on macOS and Windows before building installers.
 - Each release attaches a CycloneDX SBOM and a `SHA256SUMS` file. Installers are per-user
-  (no administrator rights) via cargo-wix (MSI) and cargo-bundle (DMG).
+  (no administrator rights) via cargo-wix (MSI) and cargo-bundle (DMG). The MSI installs to
+  `%LOCALAPPDATA%\Programs\FiberMap` (the exe, its license and the `basemap` packs), adds one
+  Start Menu shortcut and a `HKCU\Software\FiberMap` key Windows Installer uses to track it.
+  It changes nothing else (no PATH entry, services, file associations or machine-wide settings)
+  and uninstalls cleanly from Settings > Apps.
 - Authenticode signing is a one-line step in the workflow once a certificate is available.
 - Developer tooling (screenshot harness, scripted scenes, environment-variable overrides,
   stderr logging) lives behind the `devtools` Cargo feature and is not compiled into releases.
