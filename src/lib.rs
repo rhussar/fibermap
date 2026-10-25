@@ -3,6 +3,7 @@
 //! The whole crate is `#![forbid(unsafe_code)]`: every byte of input handling is memory-safe Rust.
 #![forbid(unsafe_code)]
 
+pub mod activity;
 pub mod app;
 pub mod basemap;
 pub mod error;

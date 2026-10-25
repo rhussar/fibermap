@@ -204,24 +204,36 @@ impl Basemap {
 
     /// Load every `*.fmbasemap` in the given folders (first folder wins on duplicate names).
     pub fn discover_in(dirs: &[PathBuf]) -> Basemap {
+        Self::discover_in_with(dirs, &|_, _, _| {}).0
+    }
+
+    /// `discover_in` that reports each pack as it starts loading (name, index, count) and returns how many loaded.
+    pub fn discover_in_with(dirs: &[PathBuf], on_pack: &dyn Fn(&str, usize, usize)) -> (Basemap, usize) {
         let mut b = Basemap::empty();
         let mut seen = std::collections::HashSet::new();
+        let mut packs = Vec::new();
         for dir in dirs {
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let Ok(rd) = std::fs::read_dir(dir) else { continue };
             let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == EXT)).collect();
             files.sort();
             for f in files {
                 let Some(name) = f.file_name().map(|n| n.to_owned()) else { continue };
-                if !seen.insert(name) {
-                    continue;
-                }
-                if let Err(e) = b.load(&f) {
-                    log::warn!("basemap pack {}: {e}", f.display());
+                if seen.insert(name) {
+                    packs.push(f);
                 }
             }
         }
+        let mut loaded = 0;
+        for (i, f) in packs.iter().enumerate() {
+            on_pack(&f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), i, packs.len());
+            match b.load(f) {
+                Ok(()) => loaded += 1,
+                Err(e) => log::warn!("basemap pack {}: {e}", f.display()),
+            }
+        }
+        on_pack("Indexing", packs.len(), packs.len());
         b.build_index();
-        b
+        (b, loaded)
     }
 
     /// Append one pack. Call `build_index` afterwards.

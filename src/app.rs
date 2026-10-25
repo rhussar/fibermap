@@ -141,12 +141,13 @@ pub struct FiberMapApp {
     pub basemap: Arc<Basemap>,
     pub basemap_settings: basemap::Settings,
     /// Set while basemap packs load on a worker thread.
-    pub basemap_loading: Option<Receiver<Basemap>>,
+    pub basemap_loading: Option<Receiver<(Basemap, usize)>>,
+    basemap_job: Option<u64>,
     /// Immutable copy of the layers for the render thread, rebuilt when `scene_stale`.
     pub scene: Arc<crate::render::Scene>,
     pub scene_stale: bool,
-    pub undo: Vec<(String, Project)>,
-    pub redo: Vec<(String, Project)>,
+    pub undo: Vec<Step>,
+    pub redo: Vec<Step>,
     pub folders_open: bool,
     /// A whole KML folder selected in the layers panel: (layer, folder path).
     pub selected_folder: Option<(u64, String)>,
@@ -157,6 +158,13 @@ pub struct FiberMapApp {
 }
 
 pub const UNDO_DEPTH: usize = 30;
+
+/// One undoable edit: what it was called, when, and the project as it was before it.
+pub struct Step {
+    pub label: String,
+    pub at: Instant,
+    pub project: Project,
+}
 
 pub enum Confirm {
     RemoveLayer(u64),
@@ -203,6 +211,7 @@ impl Default for FiberMapApp {
             basemap: Arc::new(Basemap::empty()),
             basemap_settings: basemap::Settings::default(),
             basemap_loading: None,
+            basemap_job: None,
             scene: crate::render::Scene::new(Vec::new()),
             scene_stale: true,
             undo: Vec::new(),
@@ -226,8 +235,17 @@ impl FiberMapApp {
     pub fn load_basemap_from(&mut self, ctx: &egui::Context, dirs: Vec<PathBuf>) {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = ctx.clone();
+        if let Some(old) = self.basemap_job.take() {
+            self.tasks.activity.finish(old);
+        }
+        let (job, progress) = self.tasks.activity.start("Loading basemap", false);
+        self.basemap_job = Some(job);
         std::thread::spawn(move || {
-            let _ = tx.send(Basemap::discover_in(&dirs));
+            let r = Basemap::discover_in_with(&dirs, &|name, i, n| {
+                progress.stage(name);
+                progress.set(i as u64, n as u64);
+            });
+            let _ = tx.send(r);
             ctx.request_repaint();
         });
         self.basemap_loading = Some(rx);
@@ -237,13 +255,16 @@ impl FiberMapApp {
         Some((self.basemap.clone(), self.basemap_settings))
     }
 
+    /// Show a toast and keep it in the Activity log.
     pub fn notify(&mut self, kind: NoticeKind, text: impl Into<String>) {
-        self.notice = Some(Notice { kind, text: text.into(), at: Instant::now() });
+        let text = text.into();
+        self.tasks.activity.log(kind, text.clone());
+        self.notice = Some(Notice { kind, text, at: Instant::now() });
     }
 
     /// Snapshot the project so the next edit can be undone. Call before every destructive action.
     pub fn checkpoint(&mut self, label: impl Into<String>) {
-        self.undo.push((label.into(), self.project.clone()));
+        self.undo.push(Step { label: label.into(), at: Instant::now(), project: self.project.clone() });
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
         }
@@ -251,18 +272,49 @@ impl FiberMapApp {
     }
 
     pub fn undo(&mut self) {
-        if let Some((label, p)) = self.undo.pop() {
-            self.redo.push((label.clone(), std::mem::replace(&mut self.project, p)));
+        if let Some(label) = self.step_back() {
             self.changed();
             self.notify(NoticeKind::Ok, format!("Undid: {label}"));
         }
     }
 
     pub fn redo(&mut self) {
-        if let Some((label, p)) = self.redo.pop() {
-            self.undo.push((label.clone(), std::mem::replace(&mut self.project, p)));
+        if let Some(label) = self.step_forward() {
             self.changed();
             self.notify(NoticeKind::Ok, format!("Redid: {label}"));
+        }
+    }
+
+    fn step_back(&mut self) -> Option<String> {
+        let s = self.undo.pop()?;
+        let label = s.label.clone();
+        let after = std::mem::replace(&mut self.project, s.project);
+        self.redo.push(Step { label: s.label, at: s.at, project: after });
+        Some(label)
+    }
+
+    fn step_forward(&mut self) -> Option<String> {
+        let s = self.redo.pop()?;
+        let label = s.label.clone();
+        let before = std::mem::replace(&mut self.project, s.project);
+        self.undo.push(Step { label: s.label, at: s.at, project: before });
+        Some(label)
+    }
+
+    /// Jump through history: `-n` undoes n edits, `+n` redoes n, with one refresh at the end.
+    pub fn history_jump(&mut self, delta: isize) {
+        let mut last = None;
+        for _ in 0..delta.unsigned_abs() {
+            match if delta < 0 { self.step_back() } else { self.step_forward() } {
+                Some(l) => last = Some(l),
+                None => break,
+            }
+        }
+        if let Some(label) = last {
+            self.changed();
+            let n = delta.unsigned_abs();
+            let what = if n == 1 { String::new() } else { format!(" ({n} steps)") };
+            self.notify(NoticeKind::Ok, if delta < 0 { format!("Undid back to before: {label}{what}") } else { format!("Redid through: {label}{what}") });
         }
     }
 
@@ -800,12 +852,19 @@ impl FiberMapApp {
     // ---- task results ---------------------------------------------------
 
     pub fn handle_results(&mut self) {
-        if let Some(b) = self.basemap_loading.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        if let Some((b, packs)) = self.basemap_loading.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.basemap = Arc::new(b);
             self.basemap_loading = None;
             self.map_dirty = true;
+            self.tasks.activity.took = self.basemap_job.take().and_then(|j| self.tasks.activity.finish(j));
+            if packs == 0 {
+                self.tasks.activity.log(NoticeKind::Warn, "No basemap packs found");
+            } else {
+                self.tasks.activity.log(NoticeKind::Ok, format!("Basemap ready · {packs} pack{}", if packs == 1 { "" } else { "s" }));
+            }
         }
-        for r in self.tasks.poll() {
+        for (r, took) in self.tasks.poll() {
+            self.tasks.activity.took = Some(took);
             match r {
                 TaskResult::Imported(results) => {
                     let mut total = 0;
@@ -898,6 +957,7 @@ impl FiberMapApp {
                     }
                 }
             }
+            self.tasks.activity.took = None;
         }
     }
 }

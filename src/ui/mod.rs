@@ -1,5 +1,6 @@
 //! All drawing. `draw` is called once per frame from the eframe `update`.
 
+pub mod activity_dock;
 pub mod components;
 pub mod dialogs;
 pub mod inspector;
@@ -26,8 +27,10 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| map_view::draw(app, ui));
 
     confirm_dialog(app, ctx);
-    if app.tasks.busy.is_some() {
+    if app.tasks.busy.is_some() || app.tasks.activity.is_active() {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    } else if app.tasks.activity.open {
+        ctx.request_repaint_after(std::time::Duration::from_secs(1)); // keep "2m ago" fresh
     }
 }
 

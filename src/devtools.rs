@@ -1,5 +1,5 @@
 //! Developer-only harness, compiled in with `--features devtools` and absent from release builds.
-//! `FIBERMAP_SCREENSHOT=out.png FIBERMAP_OPEN=file.kmz [FIBERMAP_SCENE=…] [FIBERMAP_BASEMAP=…]
+//! `FIBERMAP_SCREENSHOT=out.png FIBERMAP_OPEN=file.kmz [FIBERMAP_SCENE=…, incl. activity|running|history] [FIBERMAP_BASEMAP=…]
 //! [FIBERMAP_VIEW=lon,lat,zoom]` imports a file, plays a scripted scene, saves a window screenshot
 //! and exits. Used for visual checks and CI.
 
@@ -43,6 +43,21 @@ impl Harness {
                     }
                     Ok("cleaned") => app.run_cleanup(&ctx),
                     Ok("market") => app.tab = fibermap_lib::app::InspectorTab::Market,
+                    Ok("activity") => app.tasks.activity.set_open(true),
+                    Ok("running") => {
+                        app.tasks.activity.set_open(true);
+                        app.run_cleanup(&ctx);
+                    }
+                    Ok("history") => {
+                        app.auto_classify();
+                        app.apply_palette();
+                        let (lid, fid) = app.project.layers.last().and_then(|l| l.features.first().map(|f| (l.id, f.id))).unwrap_or((0, 0));
+                        app.selected = Some((lid, fid));
+                        app.delete_selected();
+                        app.undo();
+                        app.tasks.activity.set_open(true);
+                        app.tasks.activity.view = fibermap_lib::activity::DockView::History;
+                    }
                     Ok("folder") => {
                         let pick = app.project.layers.last().and_then(|l| l.features.iter().find(|f| f.folder.contains("OSP")).map(|f| (l.id, f.folder.clone())));
                         if let Some((lid, folder)) = pick {
@@ -67,7 +82,10 @@ impl Harness {
                 }
                 app.map_dirty = true;
             }
-            if self.scene_done && self.frame > self.scene_frame + 6 && !self.shot_requested && !app.tasks.render_in_flight && app.tasks.busy.is_none() && !app.map_dirty {
+            // "running" captures the dock mid-job; every other scene waits for work to finish.
+            let running = std::env::var("FIBERMAP_SCENE").as_deref() == Ok("running");
+            let settled = if running { app.tasks.busy.is_some() && self.frame > self.scene_frame + 20 } else { !app.tasks.render_in_flight && app.tasks.busy.is_none() && !app.map_dirty };
+            if self.scene_done && self.frame > self.scene_frame + 6 && !self.shot_requested && settled {
                 self.shot_requested = true;
                 let out = self.screenshot.clone().unwrap();
                 let ctx2 = ctx.clone();

@@ -6,6 +6,13 @@ use crate::model::{Geometry, RouteClass};
 use egui::RichText;
 
 pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
+    let area = ui.available_rect_before_wrap();
+    let dock_h = super::activity_dock::draw(app, ui, area);
+    let top = egui::Rect::from_min_max(area.min, egui::pos2(area.max.x, area.max.y - dock_h));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(top), |ui| tabs(app, ui));
+}
+
+fn tabs(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     segmented(
         ui,
         &mut app.tab,

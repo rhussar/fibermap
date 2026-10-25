@@ -24,16 +24,27 @@ pub struct Imported {
 
 /// Read a `.kml` or `.kmz` file from disk. Feature ids are assigned by the caller.
 pub fn import_path(path: &Path) -> Result<Imported> {
+    import_path_with(path, &|_| {})
+}
+
+/// `import_path` that reports how far through the file it is (0.0..=1.0).
+pub fn import_path_with(path: &Path, on_progress: &dyn Fn(f64)) -> Result<Imported> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
     let bytes = std::fs::read(path)?;
-    import_bytes(&bytes, &ext)
+    on_progress(0.05);
+    import_bytes_with(&bytes, &ext, on_progress)
 }
 
 pub fn import_bytes(bytes: &[u8], ext: &str) -> Result<Imported> {
+    import_bytes_with(bytes, ext, &|_| {})
+}
+
+/// Reading and unzipping count as the first 10%, parsing as the rest.
+pub fn import_bytes_with(bytes: &[u8], ext: &str, on_progress: &dyn Fn(f64)) -> Result<Imported> {
     let kml = match ext {
         "kmz" => read_kmz(bytes)?,
         "kml" => {
@@ -46,6 +57,7 @@ pub fn import_bytes(bytes: &[u8], ext: &str) -> Result<Imported> {
         _ if bytes.starts_with(b"PK\x03\x04") => read_kmz(bytes)?,
         _ => bytes.to_vec(),
     };
-    let (features, report) = parse_kml(&kml)?;
+    on_progress(0.1);
+    let (features, report) = parser::parse_kml_with(&kml, &|f| on_progress(0.1 + 0.9 * f))?;
     Ok(Imported { features, report })
 }

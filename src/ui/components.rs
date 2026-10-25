@@ -268,3 +268,128 @@ pub fn overlay<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .show(ui, add)
         .inner
 }
+
+/// Small filled circle (the bundled fonts have no bullet glyphs).
+pub fn dot(ui: &mut Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 14.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.5, color);
+}
+
+pub fn notice_color(kind: NoticeKind) -> Color32 {
+    match kind {
+        NoticeKind::Ok => OK,
+        NoticeKind::Warn => WARN,
+        NoticeKind::Err => DANGER,
+    }
+}
+
+/// Thin progress bar. `None` draws an indeterminate sliding segment.
+pub fn progress_bar(ui: &mut Ui, fraction: Option<f32>, tooltip: &str) -> Response {
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 5.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 2.5, BORDER);
+    let fill = match fraction {
+        Some(f) => egui::Rect::from_min_size(rect.min, Vec2::new(rect.width() * f.clamp(0.0, 1.0), rect.height())),
+        None => {
+            let t = ui.input(|i| i.time) as f32;
+            let seg = rect.width() * 0.3;
+            let x = rect.left() - seg + ((t * 0.8).fract()) * (rect.width() + seg);
+            egui::Rect::from_min_max(egui::pos2(x.max(rect.left()), rect.top()), egui::pos2((x + seg).min(rect.right()), rect.bottom()))
+        }
+    };
+    if fill.width() > 0.0 {
+        p.rect_filled(fill, 2.5, ACCENT);
+    }
+    tip(r, tooltip)
+}
+
+/// Borderless chevron that points up when `open` is false (click to expand) and down when true.
+pub fn chevron_button(ui: &mut Ui, open: bool, tooltip: &str) -> Response {
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(22.0, 22.0), egui::Sense::click());
+    if r.hovered() {
+        ui.painter().rect_filled(rect, RADIUS, BG);
+    }
+    let c = rect.center();
+    let (dx, dy) = (4.5, if open { 2.5 } else { -2.5 });
+    let pts = [egui::pos2(c.x - dx, c.y - dy), egui::pos2(c.x, c.y + dy), egui::pos2(c.x + dx, c.y - dy)];
+    ui.painter().line(pts.to_vec(), Stroke::new(1.6, TEXT));
+    tip(r, tooltip)
+}
+
+/// Rounded count chip, e.g. unseen errors.
+pub fn badge(ui: &mut Ui, n: usize, color: Color32, tooltip: &str) -> Response {
+    let r = egui::Frame::new()
+        .fill(color)
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(6, 1))
+        .show(ui, |ui| ui.label(RichText::new(n.to_string()).size(11.0).color(Color32::WHITE).strong()))
+        .response;
+    tip(r, tooltip)
+}
+
+/// A running job: label and elapsed time, the current stage, and a progress bar.
+pub fn job_row(ui: &mut Ui, label: &str, stage: &str, fraction: Option<f32>, elapsed: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        dot(ui, ACCENT);
+        ui.label(RichText::new(label).strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let pct = fraction.map(|f| format!("{:.0}%  ", f * 100.0)).unwrap_or_default();
+            ui.label(RichText::new(format!("{pct}{elapsed}")).monospace().color(MUTED));
+        });
+    });
+    if !stage.is_empty() {
+        ui.add(egui::Label::new(RichText::new(stage).color(MUTED).small()).truncate());
+    }
+    progress_bar(ui, fraction, if fraction.is_some() { "" } else { "Working; size not known yet" });
+}
+
+/// One finished event in the activity log.
+pub fn log_row(ui: &mut Ui, kind: NoticeKind, text: &str, meta: &str) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        dot(ui, notice_color(kind));
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.add(egui::Label::new(RichText::new(text).color(if kind == NoticeKind::Err { DANGER } else { TEXT })).wrap());
+            ui.label(RichText::new(meta).small().color(MUTED));
+        });
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HistoryState {
+    /// Undone edits that redo would bring back.
+    Undone,
+    Current,
+    Done,
+}
+
+/// Clickable row in the undo history.
+pub fn history_row(ui: &mut Ui, label: &str, meta: &str, state: HistoryState, tooltip: &str) -> Response {
+    let w = ui.available_width();
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(w, 28.0), egui::Sense::click());
+    let p = ui.painter();
+    if state == HistoryState::Current {
+        p.rect_filled(rect, RADIUS, ACCENT_SOFT);
+    } else if r.hovered() {
+        p.rect_filled(rect, RADIUS, BG);
+    }
+    let (text_c, dot_c) = match state {
+        HistoryState::Undone => (MUTED, BORDER),
+        HistoryState::Current => (TEXT, ACCENT),
+        HistoryState::Done => (TEXT, MUTED),
+    };
+    p.circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 3.5, dot_c);
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let meta_g = p.layout_no_wrap(meta.to_string(), small, MUTED);
+    let max_label = (rect.width() - 30.0 - meta_g.size().x - 10.0).max(20.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), body, text_c);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_label);
+    let label_g = p.layout_job(job);
+    p.galley(egui::pos2(rect.left() + 22.0, rect.center().y - label_g.size().y / 2.0), label_g, text_c);
+    p.galley(egui::pos2(rect.right() - 8.0 - meta_g.size().x, rect.center().y - meta_g.size().y / 2.0), meta_g, MUTED);
+    let r = if state == HistoryState::Current { r } else { r.on_hover_cursor(egui::CursorIcon::PointingHand) };
+    tip(r, tooltip)
+}

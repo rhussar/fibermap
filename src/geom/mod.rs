@@ -91,24 +91,42 @@ pub fn vertex_count(fs: &[Feature]) -> usize {
 }
 
 pub fn cleanup(features: &mut Vec<Feature>, opts: &CleanupOptions) -> CleanupReport {
+    cleanup_with(features, opts, &|_, _| {})
+}
+
+/// `cleanup` that reports each step's name and the overall fraction done before it starts.
+pub fn cleanup_with(features: &mut Vec<Feature>, opts: &CleanupOptions, on_step: &dyn Fn(&str, f64)) -> CleanupReport {
     let mut rep = CleanupReport { before: features.len(), vertices_before: vertex_count(features), ..Default::default() };
+    let steps = [opts.repair, opts.dedupe, opts.drop_stray_points, opts.merge_touching, opts.simplify_m > 0.0];
+    let n = steps.iter().filter(|s| **s).count().max(1) as f64;
+    let mut i = 0.0;
+    let mut step = |name: &str| {
+        on_step(name, i / n);
+        i += 1.0;
+    };
     if opts.repair {
+        step("Repairing geometry");
         repair(features, &mut rep);
     }
     if opts.dedupe {
+        step("Removing duplicates");
         rep.removed_duplicates = dedupe(features);
     }
     if opts.drop_stray_points {
+        step("Dropping stray points");
         let n = features.len();
         features.retain(|f| !matches!(f.geometry, Geometry::Point(_)));
         rep.stray_points_removed = n - features.len();
     }
     if opts.merge_touching {
+        step("Merging segments");
         rep.merged_segments = merge_touching(features, opts.snap_tolerance_m.max(0.0));
     }
     if opts.simplify_m > 0.0 {
+        step("Simplifying");
         simplify_all(features, opts.simplify_m);
     }
+    on_step("Finishing", 1.0);
     rep.after = features.len();
     rep.vertices_after = vertex_count(features);
     rep

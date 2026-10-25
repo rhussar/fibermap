@@ -24,11 +24,11 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
                 dialogs::save_project(app, ctx, true);
             }
             ui.add_space(8.0);
-            let undo_tip = app.undo.last().map(|(l, _)| format!("Undo {l}  (⌘Z)")).unwrap_or_else(|| "Nothing to undo".into());
+            let undo_tip = app.undo.last().map(|s| format!("Undo {}  (⌘Z)", s.label)).unwrap_or_else(|| "Nothing to undo".into());
             if ui.add_enabled(!app.undo.is_empty(), egui::Button::new("Undo").min_size(egui::vec2(0.0, 30.0))).on_hover_text(undo_tip).clicked() {
                 app.undo();
             }
-            let redo_tip = app.redo.last().map(|(l, _)| format!("Redo {l}  (⇧⌘Z)")).unwrap_or_else(|| "Nothing to redo".into());
+            let redo_tip = app.redo.last().map(|s| format!("Redo {}  (⇧⌘Z)", s.label)).unwrap_or_else(|| "Nothing to redo".into());
             if ui.add_enabled(!app.redo.is_empty(), egui::Button::new("Redo").min_size(egui::vec2(0.0, 30.0))).on_hover_text(redo_tip).clicked() {
                 app.redo();
             }
