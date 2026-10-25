@@ -6,23 +6,21 @@ use crate::model::RouteClass;
 use egui::RichText;
 
 pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Layers").strong().size(15.0));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !app.project.layers.is_empty() && icon_button(ui, "Fit", "Zoom to all layers").clicked() {
-                app.zoom_to(app.all_bounds());
-            }
-        });
-    });
+    ui.label(RichText::new("Layers").strong().size(15.0));
     ui.add_space(theme::GAP);
 
     if app.project.layers.is_empty() {
         empty_state(ui, "No layers yet", "Import a KMZ or drop files onto the map.");
         return;
     }
+    if app.project.layers.iter().all(|l| !l.visible) {
+        empty_state(ui, "All layers hidden", "Click a layer name in the bar below to bring it back.");
+        return;
+    }
 
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        let ids: Vec<u64> = app.project.layers.iter().rev().map(|l| l.id).collect();
+        // Hidden layers live in the status bar until they are shown again.
+        let ids: Vec<u64> = app.project.layers.iter().rev().filter(|l| l.visible).map(|l| l.id).collect();
         for id in ids {
             layer_card(app, ui, id);
         }
@@ -31,12 +29,12 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
 
 fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     let active = app.active_layer == Some(id);
-    let (name, source, visible, count) = {
+    let (name, source, count) = {
         let l = app.project.layer(id).unwrap();
-        (l.name.clone(), l.source.clone(), l.visible, l.features.len())
+        (l.name.clone(), l.source.clone(), l.features.len())
     };
     let metrics = app.metrics_for(id).cloned();
-    let mut toggled: Option<bool> = None;
+    let mut hide = false;
     let mut remove = false;
     let mut zoom = false;
     let mut finish_rename: Option<Option<String>> = None;
@@ -45,16 +43,9 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     card(ui, active, |ui| {
         // Header: buttons are laid out first (right to left) so the name truncates into the space left.
         ui.horizontal(|ui| {
-            let mut v = visible;
-            if toggle(ui, &mut v, "", "Show on map").changed() {
-                toggled = Some(v);
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_button(ui, "×", "Remove layer").clicked() {
-                    remove = true;
-                }
-                if icon_button(ui, "Fit", "Zoom to layer").clicked() {
-                    zoom = true;
+                if icon_button(ui, "−", "Hide this layer. It moves to the bar at the bottom; click it there to show it again.").clicked() {
+                    hide = true;
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if let Some((_, text)) = app.renaming_layer.as_mut().filter(|(rid, _)| *rid == id) {
@@ -70,7 +61,27 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
                         } else if label.clicked() {
                             activate = true;
                         }
-                        label.on_hover_text("Click to work on this layer. Double-click to rename.");
+                        label.context_menu(|ui| {
+                            ui.set_min_width(160.0);
+                            if ui.button("Zoom to layer").clicked() {
+                                zoom = true;
+                                ui.close();
+                            }
+                            if ui.button("Rename").clicked() {
+                                app.renaming_layer = Some((id, name.clone()));
+                                ui.close();
+                            }
+                            if ui.button("Hide").clicked() {
+                                hide = true;
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button(RichText::new("Remove from project").color(theme::DANGER)).clicked() {
+                                remove = true;
+                                ui.close();
+                            }
+                        });
+                        label.on_hover_text("Click to work on this layer. Double-click to rename. Right-click for more.");
                     }
                 });
             });
@@ -121,9 +132,12 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     if activate {
         app.active_layer = Some(id);
     }
-    if let Some(v) = toggled {
+    if hide {
         if let Some(l) = app.project.layer_mut(id) {
-            l.visible = v;
+            l.visible = false;
+        }
+        if app.active_layer == Some(id) {
+            app.active_layer = app.project.layers.iter().rev().find(|l| l.visible).map(|l| l.id);
         }
         app.view_changed();
     }

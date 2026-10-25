@@ -158,8 +158,8 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
     // Zoom controls (top-left).
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.min + Vec2::splat(12.0), Vec2::new(52.0, 120.0))));
     overlay(&mut child, |ui| {
-        ui.spacing_mut().item_spacing.y = 4.0;
-        if icon_button(ui, "+", "Zoom in").clicked() {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        if icon_button(ui, "+", "Zoom in  (scroll or pinch also works)").clicked() {
             app.viewport.zoom_at(app.viewport.width / 2.0, app.viewport.height / 2.0, 1.0);
             app.map_dirty = true;
         }
@@ -167,7 +167,8 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
             app.viewport.zoom_at(app.viewport.width / 2.0, app.viewport.height / 2.0, -1.0);
             app.map_dirty = true;
         }
-        if icon_button(ui, "Fit", "Zoom to everything").clicked() {
+        ui.separator();
+        if icon_button(ui, "Fit", "Fit every visible layer in the window").clicked() {
             app.zoom_to(app.all_bounds());
         }
     });
