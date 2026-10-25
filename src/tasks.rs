@@ -36,13 +36,18 @@ pub struct Tasks {
     frame_rx: Receiver<Frame>,
     pub render_in_flight: bool,
     pub render_generation: u64,
+    scene_tx: Sender<(u64, Arc<render::Scene>)>,
+    scene_rx: Receiver<(u64, Arc<render::Scene>)>,
+    pub scene_building: Option<u64>,
+    pub scene_generation: u64,
 }
 
 impl Default for Tasks {
     fn default() -> Self {
         let (tx, rx) = channel();
         let (frame_tx, frame_rx) = channel();
-        Tasks { tx, rx, busy: None, frame_tx, frame_rx, render_in_flight: false, render_generation: 0 }
+        let (scene_tx, scene_rx) = channel();
+        Tasks { tx, rx, busy: None, frame_tx, frame_rx, render_in_flight: false, render_generation: 0, scene_tx, scene_rx, scene_building: None, scene_generation: 0 }
     }
 }
 
@@ -65,6 +70,31 @@ impl Tasks {
             let _ = tx.send(r);
             ctx.request_repaint();
         });
+    }
+
+    /// Build the spatial index for a snapshot of the layers on a worker thread.
+    pub fn build_scene(&mut self, ctx: egui::Context, layers: Vec<Layer>) {
+        self.scene_generation += 1;
+        let generation = self.scene_generation;
+        self.scene_building = Some(generation);
+        let tx = self.scene_tx.clone();
+        std::thread::spawn(move || {
+            let scene = render::Scene::new(layers);
+            let _ = tx.send((generation, scene));
+            ctx.request_repaint();
+        });
+    }
+
+    /// The newest finished scene, if it is still the one we want.
+    pub fn take_scene(&mut self) -> Option<Arc<render::Scene>> {
+        let mut out = None;
+        for (generation, scene) in self.scene_rx.try_iter() {
+            if Some(generation) == self.scene_building {
+                self.scene_building = None;
+                out = Some(scene);
+            }
+        }
+        out
     }
 
     /// Latest finished frame, if any (older queued frames are dropped).

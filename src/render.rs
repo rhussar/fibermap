@@ -48,24 +48,53 @@ impl LodCache {
 }
 
 /// Everything a render needs, shareable with a worker thread.
+/// One feature in the spatial index: its lon/lat bounds and where it lives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Item {
+    pub b: [f64; 4],
+    pub layer: u32,
+    pub feat: u32,
+}
+
+impl rstar::RTreeObject for Item {
+    type Envelope = rstar::AABB<[f64; 2]>;
+    fn envelope(&self) -> Self::Envelope {
+        rstar::AABB::from_corners([self.b[0], self.b[1]], [self.b[2], self.b[3]])
+    }
+}
+
 pub struct Scene {
     pub layers: Vec<Layer>,
     pub lod: LodCache,
     /// Per-feature lon/lat bounds, computed once.
     pub bbox: HashMap<u64, [f64; 4]>,
+    /// R-tree over every feature so a render or a click only touches what is in view.
+    pub index: rstar::RTree<Item>,
 }
 
 impl Scene {
     pub fn new(layers: Vec<Layer>) -> Arc<Scene> {
-        let mut bbox = HashMap::with_capacity(layers.iter().map(|l| l.features.len()).sum());
-        for l in &layers {
-            for f in &l.features {
+        let n: usize = layers.iter().map(|l| l.features.len()).sum();
+        let mut bbox = HashMap::with_capacity(n);
+        let mut items = Vec::with_capacity(n);
+        for (li, l) in layers.iter().enumerate() {
+            for (fi, f) in l.features.iter().enumerate() {
                 if let Some(b) = crate::model_iter::bounds(std::iter::once(&f.geometry)) {
                     bbox.insert(f.id, b);
+                    items.push(Item { b, layer: li as u32, feat: fi as u32 });
                 }
             }
         }
-        Arc::new(Scene { layers, lod: LodCache::default(), bbox })
+        let index = rstar::RTree::bulk_load(items);
+        Arc::new(Scene { layers, lod: LodCache::default(), bbox, index })
+    }
+
+    /// (layer index, feature index) of every feature whose bounds touch `vb`, in draw order.
+    pub fn query(&self, vb: [f64; 4]) -> Vec<(usize, usize)> {
+        let env = rstar::AABB::from_corners([vb[0], vb[1]], [vb[2], vb[3]]);
+        let mut v: Vec<(usize, usize)> = self.index.locate_in_envelope_intersecting(&env).map(|i| (i.layer as usize, i.feat as usize)).collect();
+        v.sort_unstable();
+        v
     }
 }
 
@@ -181,6 +210,44 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
             None => bbox_visible(vp, c),
         }
     };
+    // Candidate features: from the spatial index when the scene matches the layers we were given,
+    // otherwise everything (exports pass no scene).
+    let candidates: Vec<(usize, usize)> = match &opts.lod {
+        Some(s) if s.layers.len() == layers.len() && s.layers.iter().zip(layers).all(|(a, b)| a.id == b.id && a.features.len() == b.features.len()) => s.query(vb),
+        _ => layers.iter().enumerate().flat_map(|(li, l)| (0..l.features.len()).map(move |fi| (li, fi))).collect(),
+    };
+    // Screen extent (px) of a feature's bounds; features under ~1.5 px are batched as dots.
+    let tiny_px = 1.5 * opts.scale as f64;
+    let extent_px = |fid: u64, fallback: &[Coord]| -> (f64, (f64, f64)) {
+        let b = opts.lod.as_ref().and_then(|s| s.bbox.get(&fid)).copied().or_else(|| crate::model_iter::bounds(std::iter::once(&Geometry::Line(fallback.to_vec()))));
+        match b {
+            Some(b) => {
+                let (x0, y0) = vp.to_screen([b[0], b[3]]);
+                let (x1, y1) = vp.to_screen([b[2], b[1]]);
+                ((x1 - x0).abs().max((y1 - y0).abs()), ((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+            }
+            None => (f64::MAX, (0.0, 0.0)),
+        }
+    };
+    // Sub-pixel features are plotted straight into the pixmap: a few blended pixels each instead
+    // of a stroked path. Collected first, drawn after the polygon/line passes.
+    let mut dots: Vec<(f32, f32, u16, [u8; 4])> = Vec::new();
+    let mut color_cache: HashMap<String, [u8; 4]> = HashMap::new();
+    let mut add_dot = |color: &str, width: f32, (x, y): (f64, f64)| {
+        if x < -2.0 || y < -2.0 || x > width as f64 + 2.0 || y > height as f64 + 2.0 {
+            return;
+        }
+        let c = match color_cache.get(color) {
+            Some(c) => *c,
+            None => {
+                let k = hex_color(color, 1.0).to_color_u8();
+                let c = [k.red(), k.green(), k.blue(), k.alpha()];
+                color_cache.insert(color.to_string(), c);
+                c
+            }
+        };
+        dots.push((x as f32, y as f32, (width * opts.scale * 10.0) as u16, c));
+    };
 
     // Folder halo: a soft accent band under every feature in the selected folder.
     if let Some((lid, folder)) = &opts.highlight_folder {
@@ -238,10 +305,20 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
         }
     }
 
-    for l in layers.iter().filter(|l| l.visible) {
-        for f in l.features.iter().filter(|f| f.visible) {
+    for &(li, fi) in &candidates {
+        let l = &layers[li];
+        if !l.visible {
+            continue;
+        }
+        let f = &l.features[fi];
+        if f.visible {
             if let Geometry::Polygon(rings) = &f.geometry {
                 if !rings.first().map(|r| visible(f.id, r)).unwrap_or(false) {
+                    continue;
+                }
+                let (ext, center) = extent_px(f.id, rings.first().map(|r| r.as_slice()).unwrap_or(&[]));
+                if ext < tiny_px {
+                    add_dot(&f.style.stroke, f.style.width.max(1.0), center);
                     continue;
                 }
                 let mut pb = PathBuilder::new();
@@ -268,13 +345,24 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
             }
         }
     }
-    for l in layers.iter().filter(|l| l.visible) {
-        for f in l.features.iter().filter(|f| f.visible) {
+    for &(li, fi) in &candidates {
+        let l = &layers[li];
+        if !l.visible {
+            continue;
+        }
+        let f = &l.features[fi];
+        if f.visible {
             if let Geometry::Line(c) = &f.geometry {
                 if !visible(f.id, c) {
                     continue;
                 }
-                let c = lod(f.id, 0, c);
+                let (ext, center) = extent_px(f.id, c);
+                if ext < tiny_px {
+                    add_dot(&f.style.stroke, f.style.width, center);
+                    continue;
+                }
+                // Short features keep three vertices (start, middle, end): enough to show a ring or a bend.
+                let c = if ext < 12.0 * opts.scale as f64 && c.len() > 3 { Arc::new(vec![c[0], c[c.len() / 2], *c.last().unwrap()]) } else { lod(f.id, 0, c) };
                 if let Some(path) = path_of(&project(vp, &c, opts.scale), false) {
                     paint.set_color(hex_color(&f.style.stroke, 1.0));
                     pm.stroke_path(&path, &paint, &stroke(f.style.width * opts.scale), id, None);
@@ -282,21 +370,31 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
             }
         }
     }
-    for l in layers.iter().filter(|l| l.visible) {
-        for f in l.features.iter().filter(|f| f.visible) {
+    plot_dots(&mut pm, &dots);
+    let r = if bucket >= 12 { 3.5 } else { 2.5 } * opts.scale;
+    let mut point_batches: HashMap<String, PathBuilder> = HashMap::new();
+    for &(li, fi) in &candidates {
+        let l = &layers[li];
+        if !l.visible {
+            continue;
+        }
+        let f = &l.features[fi];
+        if f.visible {
             if let Geometry::Point(c) = &f.geometry {
                 let (x, y) = vp.to_screen(*c);
                 if x < -10.0 || y < -10.0 || x > width as f64 + 10.0 || y > height as f64 + 10.0 {
                     continue;
                 }
-                let r = if bucket >= 12 { 3.5 } else { 2.5 } * opts.scale;
-                if let Some(p) = PathBuilder::from_circle(x as f32, y as f32, r) {
-                    paint.set_color(hex_color(&f.style.stroke, 1.0));
-                    pm.fill_path(&p, &paint, FillRule::Winding, id, None);
-                    paint.set_color(Color::WHITE);
-                    pm.stroke_path(&p, &paint, &stroke(1.0 * opts.scale), id, None);
-                }
+                point_batches.entry(f.style.stroke.clone()).or_default().push_circle(x as f32, y as f32, r);
             }
+        }
+    }
+    for (color, pb) in point_batches.drain() {
+        if let Some(path) = pb.finish() {
+            paint.set_color(hex_color(&color, 1.0));
+            pm.fill_path(&path, &paint, FillRule::Winding, id, None);
+            paint.set_color(Color::WHITE);
+            pm.stroke_path(&path, &paint, &stroke(1.0 * opts.scale), id, None);
         }
     }
 
@@ -325,6 +423,38 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
         }
     }
     pm
+}
+
+/// Blend small squares directly into a premultiplied RGBA pixmap. `w10` is the dot size in tenths
+/// of a pixel; anything under a pixel is drawn as one pixel at proportional opacity.
+fn plot_dots(pm: &mut Pixmap, dots: &[(f32, f32, u16, [u8; 4])]) {
+    let (w, h) = (pm.width() as i32, pm.height() as i32);
+    let data = pm.data_mut();
+    for &(x, y, w10, rgba) in dots {
+        let size = (w10 as f32 / 10.0).max(0.6);
+        let px = size.ceil().clamp(1.0, 4.0) as i32;
+        let alpha = (size / px as f32).clamp(0.25, 1.0);
+        let a = (rgba[3] as f32 / 255.0 * alpha).min(1.0);
+        let (sr, sg, sb) = (rgba[0] as f32 * a, rgba[1] as f32 * a, rgba[2] as f32 * a);
+        let x0 = (x - size / 2.0).round() as i32;
+        let y0 = (y - size / 2.0).round() as i32;
+        for yy in y0..y0 + px {
+            if yy < 0 || yy >= h {
+                continue;
+            }
+            for xx in x0..x0 + px {
+                if xx < 0 || xx >= w {
+                    continue;
+                }
+                let i = ((yy * w + xx) * 4) as usize;
+                let inv = 1.0 - a;
+                data[i] = (sr + data[i] as f32 * inv) as u8;
+                data[i + 1] = (sg + data[i + 1] as f32 * inv) as u8;
+                data[i + 2] = (sb + data[i + 2] as f32 * inv) as u8;
+                data[i + 3] = (a * 255.0 + data[i + 3] as f32 * inv) as u8;
+            }
+        }
+    }
 }
 
 /// Render using all cores: the canvas is cut into horizontal bands, each rendered by a thread with

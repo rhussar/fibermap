@@ -91,19 +91,30 @@ Every action has a tooltip. Panels only compose `components.rs`; add new widgets
 
 ## Performance
 
-Measured on a synthetic 35 MB KML (12,000 routes, 1.44 M vertices), release build, M-series Mac:
+Release build, M-series Mac, frame size 2880×1800 (Retina). Two synthetic files: a 35 MB
+provider KML (12,000 routes, 1.4 M vertices) and the national stress fixture
+(714,000 features, 10.2 M vertices).
 
-| Step | Time |
-|---|---|
-| Parse KMZ | ~0.4 s |
-| Render frame at 2880×1800 (Retina) | ~40–60 ms (parallel bands + level-of-detail cache) |
-| Cleanup (repair, dedupe, merge) | ~0.6 s, off the UI thread |
-| Footprint hull | ~0.15 s |
-| Save / load GeoPackage | 0.18 s / 0.05 s |
+| Step | Provider file | National file |
+|---|---|---|
+| Parse KMZ | 0.4 s | 3.4 s |
+| Render, whole extent | ~60 ms | ~60 ms |
+| Render, regional zoom | ~60 ms | ~15 ms |
+| Render, city zoom | ~40 ms | ~10 ms |
+| Cleanup (off the UI thread) | 0.6 s | 4.2 s |
+| Footprint hull | 0.15 s | 1.4 s |
 
-Rendering runs on a worker thread; while a frame renders, the previous frame is reprojected so
-panning and zooming never stall. Reproduce with
-`FIBERMAP_BENCH=big.kmz cargo test --release --test bench -- --nocapture --ignored`.
+How the renderer stays fast on big files:
+
+- An R-tree over feature bounds, built on a worker thread, so a frame only visits what is in view.
+- Level-of-detail cache: every line is pre-simplified per zoom bucket on first use.
+- Features smaller than ~1.5 px are plotted directly as pixels; points are batched per color.
+- The canvas is rendered in horizontal bands on all cores.
+- Frames render on a worker thread; while one renders, the previous frame is reprojected so
+  panning and zooming never stall. While you are actively zooming, frames render at 1× and the
+  full-resolution frame follows once the view settles.
+
+Reproduce with `FIBERMAP_BENCH=big.kmz cargo test --release --test bench -- --nocapture --ignored`.
 
 ## Hardening checklist
 

@@ -26,9 +26,6 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         for id in ids {
             layer_card(app, ui, id);
         }
-        if !app.last_import.is_empty() {
-            import_summary(app, ui);
-        }
     });
 }
 
@@ -259,35 +256,4 @@ fn folders(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
         }
     });
     app.folders_open = open.fully_open();
-}
-
-fn import_summary(app: &mut FiberMapApp, ui: &mut egui::Ui) {
-    let interesting = app.last_import.iter().any(|(_, r)| r.dropped > 0 || r.extended_data_stripped > 0 || !r.network_links_ignored.is_empty() || !r.remote_hrefs_ignored.is_empty());
-    if !interesting {
-        return;
-    }
-    section(ui, "Last import", |ui| {
-        for (name, r) in &app.last_import {
-            inset(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
-                let mut rows = vec![("Features".to_string(), group(r.features))];
-                if r.dropped > 0 {
-                    rows.push(("Invalid, dropped".into(), group(r.dropped)));
-                }
-                if r.extended_data_stripped > 0 {
-                    rows.push(("Metadata stripped".into(), group(r.extended_data_stripped)));
-                }
-                if !r.network_links_ignored.is_empty() {
-                    rows.push(("Network links blocked".into(), group(r.network_links_ignored.len())));
-                }
-                if !r.remote_hrefs_ignored.is_empty() {
-                    rows.push(("Remote references blocked".into(), group(r.remote_hrefs_ignored.len())));
-                }
-                kv_table(ui, &format!("imp{name}"), &rows);
-                for u in r.network_links_ignored.iter().chain(r.remote_hrefs_ignored.iter()) {
-                    ui.add(egui::Label::new(RichText::new(u).small().color(theme::MUTED)).truncate()).on_hover_text(format!("Blocked: {u}\nFiberMap never fetches remote content."));
-                }
-            });
-        }
-    });
 }

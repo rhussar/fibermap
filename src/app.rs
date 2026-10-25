@@ -152,6 +152,8 @@ pub struct FiberMapApp {
     pub selected_folder: Option<(u64, String)>,
     pub expanded_folders: std::collections::HashSet<(u64, String)>,
     pub legend_hidden: bool,
+    /// When the view last moved; renders are cheaper while the user is still panning or zooming.
+    pub last_view_change: Instant,
 }
 
 pub const UNDO_DEPTH: usize = 30;
@@ -209,6 +211,7 @@ impl Default for FiberMapApp {
             selected_folder: None,
             expanded_folders: std::collections::HashSet::new(),
             legend_hidden: false,
+            last_view_change: Instant::now(),
         }
     }
 }
@@ -265,12 +268,22 @@ impl FiberMapApp {
         self.scene_stale = true;
     }
 
-    /// Rebuild the render snapshot if needed (cheap: one clone of the layers).
-    pub fn refresh_scene(&mut self) {
-        if self.scene_stale {
-            self.scene = crate::render::Scene::new(self.project.layers.clone());
-            self.scene_stale = false;
+    /// Kick off a background rebuild of the render snapshot when the data changed. The old scene
+    /// keeps rendering until the new one (with its spatial index) is ready.
+    pub fn refresh_scene(&mut self, ctx: &egui::Context) {
+        if let Some(s) = self.tasks.take_scene() {
+            self.scene = s;
+            self.map_dirty = true;
         }
+        if self.scene_stale {
+            self.scene_stale = false;
+            self.tasks.build_scene(ctx.clone(), self.project.layers.clone());
+        }
+    }
+
+    /// True when the scene no longer matches the project (a rebuild is pending).
+    pub fn scene_pending(&self) -> bool {
+        self.scene_stale || self.tasks.scene_building.is_some()
     }
 
     /// Call after any edit to features: refreshes metrics and the map.
@@ -740,8 +753,20 @@ impl FiberMapApp {
     /// Click on the map: select the nearest feature (lines and points win over polygons).
     pub fn pick(&mut self, sx: f64, sy: f64) {
         let mut best: Option<(f64, u64, u64, bool)> = None;
-        for l in self.project.layers.iter().filter(|l| l.visible) {
-            for f in l.features.iter().filter(|f| f.visible) {
+        // Only features whose bounds come within 8 px of the click are tested.
+        let a = self.viewport.from_screen(sx - 8.0, sy + 8.0);
+        let b = self.viewport.from_screen(sx + 8.0, sy - 8.0);
+        let near = [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
+        let use_index = !self.scene_pending();
+        let candidates: Vec<(usize, usize)> = if use_index { self.scene.query(near) } else { Vec::new() };
+        let layers = &self.project.layers;
+        let iter: Box<dyn Iterator<Item = (&Layer, &crate::model::Feature)>> = if use_index {
+            Box::new(candidates.into_iter().filter_map(move |(li, fi)| layers.get(li).and_then(|l| l.features.get(fi).map(|f| (l, f)))))
+        } else {
+            Box::new(layers.iter().flat_map(|l| l.features.iter().map(move |f| (l, f))))
+        };
+        for (l, f) in iter {
+            if l.visible && f.visible {
                 if let Some(d) = crate::render::hit_distance(&self.viewport, &f.geometry, sx, sy, 7.0) {
                     let poly = matches!(f.geometry, Geometry::Polygon(_));
                     let better = match best {

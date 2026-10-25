@@ -17,14 +17,12 @@ pub struct MapTexture {
 
 thread_local! {
     static TEXTURE: std::cell::RefCell<Option<MapTexture>> = const { std::cell::RefCell::new(None) };
-    static REQUESTED: std::cell::Cell<Option<(crate::viewport::Viewport, [usize; 2])>> = const { std::cell::Cell::new(None) };
+    static REQUESTED: std::cell::Cell<Option<(crate::viewport::Viewport, [usize; 2], u32)>> = const { std::cell::Cell::new(None) };
 }
 
 pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     let rect = ui.available_rect_before_wrap();
     let ppp = ui.ctx().pixels_per_point();
-    let px_w = (rect.width() * ppp).round().max(1.0) as usize;
-    let px_h = (rect.height() * ppp).round().max(1.0) as usize;
 
     // Keep the viewport in *logical* pixels; render at device resolution.
     if (app.viewport.width - rect.width() as f64).abs() > 0.5 || (app.viewport.height - rect.height() as f64).abs() > 0.5 {
@@ -41,9 +39,10 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         let size = [frame.width as usize, frame.height as usize];
         let img = egui::ColorImage::from_rgba_premultiplied(size, &frame.rgba_premul);
         let mut vp = frame.vp;
-        vp.width /= ppp as f64;
-        vp.height /= ppp as f64;
-        vp.zoom -= (ppp as f64).log2();
+        let fppp = frame.width as f64 / rect.width().max(1.0) as f64;
+        vp.width /= fppp;
+        vp.height /= fppp;
+        vp.zoom -= fppp.log2();
         TEXTURE.with(|t| {
             let mut t = t.borrow_mut();
             match t.as_mut() {
@@ -58,22 +57,30 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
 
     // 2. Request a render when the view or data changed and no render is running. Renders are
     //    coalesced: while one runs, the latest viewport wins when it finishes.
-    let want = (app.viewport, [px_w, px_h]);
+    // While the user is still panning or zooming, render at 1 logical px per pixel (a quarter of
+    // the work on Retina); the full-resolution frame follows once the view settles.
+    let interacting = app.last_view_change.elapsed() < Duration::from_millis(220);
+    let render_ppp = if interacting && ppp > 1.0 { 1.0 } else { ppp };
+    let (rw, rh) = ((rect.width() * render_ppp).round().max(1.0) as usize, (rect.height() * render_ppp).round().max(1.0) as usize);
+    let want = (app.viewport, [rw, rh], (render_ppp * 100.0) as u32);
     let requested = REQUESTED.with(|r| r.get());
-    let view_moved = requested.map(|(v, s)| v != app.viewport || s != [px_w, px_h]).unwrap_or(true);
-    if (app.map_dirty || view_moved) && !app.tasks.render_in_flight {
-        app.refresh_scene();
+    let view_moved = requested.map(|w| w != want).unwrap_or(true);
+    app.refresh_scene(ui.ctx());
+    let has_scene = !app.scene.layers.is_empty() || app.project.layers.is_empty();
+    if (app.map_dirty || view_moved) && !app.tasks.render_in_flight && has_scene {
         let mut vp = app.viewport;
-        vp.width *= ppp as f64;
-        vp.height *= ppp as f64;
-        vp.zoom += (ppp as f64).log2();
-        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: ppp, basemap: app.basemap_render(), lod: Some(app.scene.clone()), highlight_folder: app.selected_folder.clone() };
-        app.tasks.render(ui.ctx().clone(), app.scene.clone(), vp, px_w as u32, px_h as u32, opts);
+        vp.width *= render_ppp as f64;
+        vp.height *= render_ppp as f64;
+        vp.zoom += (render_ppp as f64).log2();
+        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: render_ppp, basemap: app.basemap_render(), lod: Some(app.scene.clone()), highlight_folder: app.selected_folder.clone() };
+        app.tasks.render(ui.ctx().clone(), app.scene.clone(), vp, rw as u32, rh as u32, opts);
         REQUESTED.with(|r| r.set(Some(want)));
         app.map_dirty = false;
     }
-    if app.tasks.render_in_flight {
+    if app.tasks.render_in_flight || app.scene_pending() {
         ui.ctx().request_repaint_after(Duration::from_millis(16));
+    } else if interacting {
+        ui.ctx().request_repaint_after(Duration::from_millis(230));
     }
 
     // 3. Draw the last texture, reprojected to the current view so panning and zooming feel
@@ -108,6 +115,7 @@ fn handle_input(app: &mut FiberMapApp, ui: &mut egui::Ui, response: &egui::Respo
         if d != Vec2::ZERO {
             app.viewport.pan_px(d.x as f64, d.y as f64);
             app.map_dirty = true;
+            app.last_view_change = std::time::Instant::now();
         }
     }
     if response.hovered() {
@@ -116,9 +124,11 @@ fn handle_input(app: &mut FiberMapApp, ui: &mut egui::Ui, response: &egui::Respo
             if zoom != 1.0 {
                 app.viewport.zoom_at(lx(p), ly(p), zoom.log2() as f64);
                 app.map_dirty = true;
+                app.last_view_change = std::time::Instant::now();
             } else if scroll.y != 0.0 {
                 app.viewport.zoom_at(lx(p), ly(p), (scroll.y / 120.0) as f64);
                 app.map_dirty = true;
+                app.last_view_change = std::time::Instant::now();
             }
         }
     }
