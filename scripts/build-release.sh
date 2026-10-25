@@ -13,8 +13,12 @@ fi
 # Ship the offline basemap packs next to the binary (what the installer and the DMG/MSI steps pick up).
 mkdir -p target/release/basemap
 if ls assets/basemap/*.fmbasemap >/dev/null 2>&1; then
-  cp assets/basemap/*.fmbasemap target/release/basemap/
-  echo "basemap packs: $(ls assets/basemap/*.fmbasemap | wc -l | tr -d ' ') copied to target/release/basemap"
+  for f in assets/basemap/*.fmbasemap; do
+    dst="target/release/basemap/$(basename "$f")"
+    # Skip when target/release/basemap is a symlink to assets/basemap (same file).
+    [ "$f" -ef "$dst" ] || cp "$f" "$dst"
+  done
+  echo "basemap packs: $(ls assets/basemap/*.fmbasemap | wc -l | tr -d ' ') available in target/release/basemap"
 else
   echo "warning: no basemap packs in assets/basemap (run scripts/fetch_basemap_sources.sh && scripts/build_basemap.py); the app will draw a plain background" >&2
 fi
