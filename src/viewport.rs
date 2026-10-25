@@ -18,12 +18,44 @@ impl Default for Viewport {
     }
 }
 
+/// Web Mercator in normalized world units: (0, 0) is the north-west corner, (1, 1) the south-east.
+/// Screen pixels are `merc * 256 * 2^zoom` plus an offset, so anything precomputed in this space
+/// projects with one multiply-add per axis.
+pub fn merc(c: Coord) -> [f64; 2] {
+    let x = (c[0] + 180.0) / 360.0;
+    let lat = c[1].clamp(-85.0511, 85.0511).to_radians();
+    let y = (1.0 - lat.tan().asinh() / std::f64::consts::PI) / 2.0;
+    [x, y]
+}
+
 fn world(c: Coord, zoom: f64) -> (f64, f64) {
     let s = TILE * 2f64.powf(zoom);
-    let x = (c[0] + 180.0) / 360.0 * s;
-    let lat = c[1].clamp(-85.0511, 85.0511).to_radians();
-    let y = (1.0 - (lat.tan() + 1.0 / lat.cos()).ln() / std::f64::consts::PI) / 2.0 * s;
-    (x, y)
+    let m = merc(c);
+    (m[0] * s, m[1] * s)
+}
+
+/// The affine part of a viewport: `screen = merc * s + (ox, oy)`. Build once per frame and
+/// project millions of vertices without touching `powf` again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Projector {
+    pub s: f64,
+    pub ox: f64,
+    pub oy: f64,
+}
+
+impl Projector {
+    #[inline]
+    pub fn px(&self, m: [f64; 2]) -> (f64, f64) {
+        (m[0] * self.s + self.ox, m[1] * self.s + self.oy)
+    }
+    #[inline]
+    pub fn project(&self, c: Coord) -> (f64, f64) {
+        self.px(merc(c))
+    }
+    /// Mercator rectangle `[minx, miny, maxx, maxy]` covering a screen rectangle.
+    pub fn merc_rect(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> [f64; 4] {
+        [(x0 - self.ox) / self.s, (y0 - self.oy) / self.s, (x1 - self.ox) / self.s, (y1 - self.oy) / self.s]
+    }
 }
 
 fn unworld(x: f64, y: f64, zoom: f64) -> Coord {
@@ -35,10 +67,14 @@ fn unworld(x: f64, y: f64, zoom: f64) -> Coord {
 }
 
 impl Viewport {
-    pub fn to_screen(&self, c: Coord) -> (f64, f64) {
+    pub fn projector(&self) -> Projector {
+        let s = TILE * 2f64.powf(self.zoom);
         let (cx, cy) = world(self.center, self.zoom);
-        let (x, y) = world(c, self.zoom);
-        (x - cx + self.width / 2.0, y - cy + self.height / 2.0)
+        Projector { s, ox: self.width / 2.0 - cx, oy: self.height / 2.0 - cy }
+    }
+
+    pub fn to_screen(&self, c: Coord) -> (f64, f64) {
+        self.projector().project(c)
     }
 
     pub fn from_screen(&self, sx: f64, sy: f64) -> Coord {
@@ -111,6 +147,22 @@ mod tests {
         v.zoom_at(100.0, 50.0, 2.0);
         let (x, y) = v.to_screen(anchor);
         assert!((x - 100.0).abs() < 1e-6 && (y - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn projector_matches_to_screen() {
+        let v = Viewport { zoom: 13.3, ..Default::default() };
+        let p = v.projector();
+        for c in [[-97.1, 32.9], [-96.5, 32.7], [-180.0, -85.0], [179.0, 84.0]] {
+            let a = v.to_screen(c);
+            let b = p.px(merc(c));
+            assert!((a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6);
+        }
+        let r = p.merc_rect(0.0, 0.0, v.width, v.height);
+        let b = v.bounds();
+        let nw = merc([b[0], b[3]]);
+        let se = merc([b[2], b[1]]);
+        assert!((r[0] - nw[0]).abs() < 1e-12 && (r[1] - nw[1]).abs() < 1e-12 && (r[2] - se[0]).abs() < 1e-12 && (r[3] - se[1]).abs() < 1e-12);
     }
 
     #[test]

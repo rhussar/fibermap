@@ -90,6 +90,10 @@ impl<'a> Rd<'a> {
         for _ in 2..dims {
             self.f64()?;
         }
+        // NaN or out-of-range values would poison bounds, the spatial index and every metric.
+        if !(x.is_finite() && y.is_finite() && (-180.0..=180.0).contains(&x) && (-90.0..=90.0).contains(&y)) {
+            return Err(FmError::Rejected("coordinate is not a valid longitude/latitude".into()));
+        }
         Ok([x, y])
     }
 }
@@ -162,6 +166,13 @@ pub fn decode_gpkg(b: &[u8]) -> Result<Geometry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_bad_coordinates() {
+        for g in [Geometry::Point([f64::NAN, 1.0]), Geometry::Line(vec![[0.0, 0.0], [f64::INFINITY, 1.0]]), Geometry::Point([200.0, 0.0]), Geometry::Point([0.0, -95.0])] {
+            assert!(matches!(decode_gpkg(&encode_gpkg(&g)), Err(FmError::Rejected(_))), "{g:?}");
+        }
+    }
+
     #[test]
     fn roundtrip_all() {
         for g in [

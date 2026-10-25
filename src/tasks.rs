@@ -26,8 +26,11 @@ pub struct Frame {
     pub vp: Viewport,
     pub width: u32,
     pub height: u32,
-    pub rgba_premul: Vec<u8>,
+    /// Converted on the worker so the UI thread only uploads it.
+    pub image: egui::ColorImage,
     pub generation: u64,
+    /// How long the render took; the map view lowers resolution while panning when this is high.
+    pub took: Duration,
 }
 
 pub struct Tasks {
@@ -43,6 +46,9 @@ pub struct Tasks {
     frame_rx: Receiver<Frame>,
     pub render_in_flight: bool,
     pub render_generation: u64,
+    /// Duration and pixel count of the last finished map render.
+    pub last_render: Duration,
+    pub last_render_px: u64,
     render_job: Option<u64>,
     scene_tx: Sender<(u64, Arc<render::Scene>)>,
     scene_rx: Receiver<(u64, Arc<render::Scene>)>,
@@ -66,6 +72,8 @@ impl Default for Tasks {
             frame_rx,
             render_in_flight: false,
             render_generation: 0,
+            last_render: Duration::ZERO,
+            last_render_px: 0,
             render_job: None,
             scene_tx,
             scene_rx,
@@ -106,7 +114,7 @@ impl Tasks {
     }
 
     /// Build the spatial index for a snapshot of the layers on a worker thread.
-    pub fn build_scene(&mut self, ctx: egui::Context, layers: Vec<Layer>) {
+    pub fn build_scene(&mut self, ctx: egui::Context, layers: Vec<Layer>, prev: Arc<render::Scene>) {
         self.scene_generation += 1;
         let generation = self.scene_generation;
         self.scene_building = Some(generation);
@@ -117,7 +125,7 @@ impl Tasks {
         self.scene_job = Some(self.activity.start("Indexing layers", true).0);
         let tx = self.scene_tx.clone();
         std::thread::spawn(move || {
-            let scene = render::Scene::new(layers);
+            let scene = render::Scene::rebuild(layers, Some(&prev));
             let _ = tx.send((generation, scene));
             ctx.request_repaint();
         });
@@ -144,8 +152,10 @@ impl Tasks {
         for f in self.frame_rx.try_iter() {
             last = Some(f);
         }
-        if last.is_some() {
+        if let Some(f) = &last {
             self.render_in_flight = false;
+            self.last_render = f.took;
+            self.last_render_px = f.width as u64 * f.height as u64;
             if let Some(j) = self.render_job.take() {
                 self.activity.finish(j);
             }
@@ -163,9 +173,11 @@ impl Tasks {
         let generation = self.render_generation;
         let tx = self.frame_tx.clone();
         std::thread::spawn(move || {
-            let layers: Vec<&Layer> = scene.layers.iter().collect();
-            let pm = render::render_parallel(&layers, &vp, width, height, &opts);
-            let _ = tx.send(Frame { vp, width: pm.width(), height: pm.height(), rgba_premul: pm.take(), generation });
+            let t = std::time::Instant::now();
+            let pm = render::render_parallel(&scene, &vp, width, height, &opts);
+            let (w, h) = (pm.width(), pm.height());
+            let image = egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], pm.data());
+            let _ = tx.send(Frame { vp, width: w, height: h, image, generation, took: t.elapsed() });
             ctx.request_repaint();
         });
     }
@@ -244,9 +256,9 @@ impl Tasks {
                 v.width *= scale as f64;
                 v.height *= scale as f64;
                 v.zoom += (scale as f64).log2();
-                let refs: Vec<&Layer> = layers.iter().collect();
+                let scene = render::Scene::new(layers);
                 let opts = RenderOptions { scale, basemap, ..Default::default() };
-                let pm = render::render(&refs, &v, v.width as u32, v.height as u32, &opts);
+                let pm = render::render_parallel(&scene, &v, v.width as u32, v.height as u32, &opts);
                 p.stage("Encoding PNG");
                 p.set(1, steps);
                 let png = pm.encode_png().map_err(|e| crate::error::FmError::Other(e.to_string()))?;

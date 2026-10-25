@@ -357,7 +357,7 @@ impl FiberMapApp {
         }
         if self.scene_stale {
             self.scene_stale = false;
-            self.tasks.build_scene(ctx.clone(), self.project.layers.clone());
+            self.tasks.build_scene(ctx.clone(), self.project.layers.clone(), self.scene.clone());
         }
     }
 

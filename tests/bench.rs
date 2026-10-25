@@ -19,22 +19,25 @@ fn bench_big_kmz() {
     let layer = Layer { id: 1, name: "big".into(), source: "big.kmz".into(), visible: true, features: features.clone() };
     let mut vp = Viewport { width: 1440.0, height: 900.0, ..Default::default() };
     vp.fit_bounds(fibermap_lib::model_iter::bounds(layer.features.iter().map(|f| &f.geometry)).unwrap(), 40.0);
+    let t = Instant::now();
     let scene = render::Scene::new(vec![layer.clone()]);
-    for z in [0.0, 2.0, 4.0] {
+    println!("scene build {:?}", t.elapsed());
+    let t = Instant::now();
+    let scene = render::Scene::rebuild(vec![layer.clone()], Some(&scene));
+    println!("scene rebuild (style only) {:?}", t.elapsed());
+    let dense = [-96.8, 32.8];
+    for z in [0.0, 2.0, 4.0, 6.0, 8.0, 10.0] {
         let mut v = vp; v.zoom += z;
+        if z >= 4.0 { v.center = dense; }
+        let opts = render::RenderOptions { scale: 2.0, ..Default::default() };
         let t = Instant::now();
-        let _pm = render::render(&[&layer], &v, 2880, 1800, &render::RenderOptions { scale: 2.0, ..Default::default() });
-        let full = t.elapsed();
+        let pm = render::render(&scene, &v, 2880, 1800, &opts);
+        let single = t.elapsed();
         let t = Instant::now();
-        let _pm = render::render(&[&layer], &v, 2880, 1800, &render::RenderOptions { scale: 2.0, lod: Some(scene.clone()), ..Default::default() });
-        let first = t.elapsed();
-        let t = Instant::now();
-        let _pm = render::render(&[&layer], &v, 2880, 1800, &render::RenderOptions { scale: 2.0, lod: Some(scene.clone()), ..Default::default() });
-        let cached = t.elapsed();
-        let t = Instant::now();
-        let pm2 = render::render_parallel(&[&layer], &v, 2880, 1800, &render::RenderOptions { scale: 2.0, lod: Some(scene.clone()), ..Default::default() });
-        println!("render @ fit+{z} (2880x1800): full {:?}  lod-first {:?}  lod-cached {:?}  parallel {:?}", full, first, cached, t.elapsed());
-        if z == 0.0 { std::fs::write(std::env::temp_dir().join("fm-bench-parallel.png"), pm2.encode_png().unwrap()).unwrap(); std::fs::write(std::env::temp_dir().join("fm-bench-single.png"), _pm.encode_png().unwrap()).unwrap(); }
+        let pm2 = render::render_parallel(&scene, &v, 2880, 1800, &opts);
+        println!("render @ fit+{z} (2880x1800): single {:?}  parallel {:?}", single, t.elapsed());
+        if z == 0.0 { std::fs::write(std::env::temp_dir().join("fm-bench-parallel.png"), pm2.encode_png().unwrap()).unwrap(); std::fs::write(std::env::temp_dir().join("fm-bench-single.png"), pm.encode_png().unwrap()).unwrap(); }
+        if z == 8.0 { std::fs::write(std::env::temp_dir().join("fm-bench-dallas.png"), pm2.encode_png().unwrap()).unwrap(); }
     }
     let t = Instant::now();
     let mut hits = 0;

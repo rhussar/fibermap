@@ -34,7 +34,9 @@ exported KMZ should contain no customer names.
 **`02_stress_national_network.kmz`** (44 MB, 714k features, 10.2M vertices) is a national mesh with
 metro rings and laterals in 54 US metros. It tests the plan's target of "a 50 MB KMZ loads in
 under 3 s and pans at 60 fps". On an M-series Mac in release mode, the Rust side parses it in
-2.6 s and cleans it up in 3.9 s. Rendering hasn't been measured yet.
+2.6 s and cleans it up in 3.9 s. Rendering (`tests/bench.rs`, 8 cores, 1440×900 logical px):
+the national view draws in ~15 ms, a metro at zoom 11–13 in ~12–15 ms, street level in ~5 ms;
+building the scene index takes ~0.3 s and a style-only rebuild ~0.14 s.
 
 ## Exercise 2: update a competitive map for M&A
 

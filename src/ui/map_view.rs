@@ -37,7 +37,7 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     // 1. Upload any finished frame.
     if let Some(frame) = app.tasks.take_frame() {
         let size = [frame.width as usize, frame.height as usize];
-        let img = egui::ColorImage::from_rgba_premultiplied(size, &frame.rgba_premul);
+        let img = frame.image;
         let mut vp = frame.vp;
         let fppp = frame.width as f64 / rect.width().max(1.0) as f64;
         vp.width /= fppp;
@@ -58,9 +58,13 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     // 2. Request a render when the view or data changed and no render is running. Renders are
     //    coalesced: while one runs, the latest viewport wins when it finishes.
     // While the user is still panning or zooming, render at 1 logical px per pixel (a quarter of
-    // the work on Retina); the full-resolution frame follows once the view settles.
+    // the work on Retina), or at half that when the last frame was slow; the full-resolution frame
+    // follows once the view settles.
     let interacting = app.last_view_change.elapsed() < Duration::from_millis(220);
-    let render_ppp = if interacting && ppp > 1.0 { 1.0 } else { ppp };
+    // Estimate what a 1x frame would cost from the last frame, whatever its resolution.
+    let px_1x = (rect.width() * rect.height()).max(1.0) as f64;
+    let est_1x_ms = app.tasks.last_render.as_secs_f64() * 1000.0 * px_1x / app.tasks.last_render_px.max(1) as f64;
+    let render_ppp = if interacting { if est_1x_ms > 25.0 { 0.5 } else { ppp.min(1.0) } } else { ppp };
     let (rw, rh) = ((rect.width() * render_ppp).round().max(1.0) as usize, (rect.height() * render_ppp).round().max(1.0) as usize);
     let want = (app.viewport, [rw, rh], (render_ppp * 100.0) as u32);
     let requested = REQUESTED.with(|r| r.get());
@@ -72,7 +76,7 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         vp.width *= render_ppp as f64;
         vp.height *= render_ppp as f64;
         vp.zoom += (render_ppp as f64).log2();
-        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: render_ppp, basemap: app.basemap_render(), lod: Some(app.scene.clone()), highlight_folder: app.selected_folder.clone() };
+        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: render_ppp, basemap: app.basemap_render(), highlight_folder: app.selected_folder.clone() };
         app.tasks.render(ui.ctx().clone(), app.scene.clone(), vp, rw as u32, rh as u32, opts);
         REQUESTED.with(|r| r.set(Some(want)));
         app.map_dirty = false;
