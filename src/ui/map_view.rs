@@ -297,22 +297,26 @@ fn place_labels(app: &FiberMapApp, ui: &egui::Ui, rect: Rect) {
 }
 
 /// Basemap theme and layer toggles (top-right).
+/// Id of the map menu's "•••" button; its popup is `egui::Popup::default_response_id` of this.
+pub fn map_menu_id() -> egui::Id {
+    egui::Id::unique("map_menu")
+}
+
 /// The map's own menu (top-right "•••"): basemap, what it shows, and which overlays are visible.
 /// It stays open while you flip switches and closes when you click elsewhere.
 fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
-    let w = 44.0;
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.right() - 12.0 - w, rect.top() + 12.0), Vec2::new(w, 34.0))).layout(egui::Layout::right_to_left(egui::Align::Min)));
+    let size = Vec2::new(36.0, 32.0);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.right() - 12.0 - size.x, rect.top() + 12.0), size)));
     let before = app.basemap_settings;
-    overlay_tight(&mut child, |ui| {
-        let resp = ui.add(egui::Button::new(RichText::new("•••").size(13.0).color(theme::TEXT)).frame(false).min_size(Vec2::new(28.0, 24.0))).on_hover_text("Map options");
+    overlay_bare(&mut child, |ui| {
+        let resp = dots_button(ui, map_menu_id(), size, "Map options");
         egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            ui.set_min_width(230.0);
+            ui.set_width(220.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Basemap").strong());
                 if !app.basemap.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        info_icon(ui, "Map data from the US Census Bureau and Natural Earth. Free to use, no license needed.");
-                    });
+                    ui.add_space((ui.available_width() - 20.0).max(0.0));
+                    info_icon(ui, "Map data from the US Census Bureau and Natural Earth. Free to use, no license needed.");
                 }
             });
             for t in Theme::ALL {

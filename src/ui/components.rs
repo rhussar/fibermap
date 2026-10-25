@@ -337,6 +337,17 @@ pub fn overlay_tight<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+/// Overlay box with no padding, for a single button that fills it.
+pub fn overlay_bare<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 240))
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .shadow(egui::epaint::Shadow { offset: [0, 1], blur: 6, spread: 0, color: Color32::from_black_alpha(20) })
+        .show(ui, add)
+        .inner
+}
+
 /// Rounded white overlay box for map chrome (legend, zoom buttons, scale bar).
 pub fn overlay<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
@@ -553,4 +564,20 @@ pub fn info_icon(ui: &mut Ui, text: &str) -> Response {
 /// Bold label heading a group of items inside a menu.
 pub fn menu_heading(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(11.5).color(MUTED).strong());
+}
+
+/// "•••" menu button with the dots painted at its exact center; the whole box is clickable.
+pub fn dots_button(ui: &mut Ui, id: egui::Id, size: Vec2, tooltip: &str) -> Response {
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let resp = ui.interact(rect, id, egui::Sense::click());
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let color = if resp.hovered() || open { ACCENT } else { TEXT };
+    if resp.hovered() || open {
+        ui.painter().rect_filled(rect.shrink(2.0), RADIUS, BG);
+    }
+    let c = rect.center();
+    for dx in [-5.0, 0.0, 5.0] {
+        ui.painter().circle_filled(egui::pos2(c.x + dx, c.y), 1.6, color);
+    }
+    tip(resp, tooltip)
 }

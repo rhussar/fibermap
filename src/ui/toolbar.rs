@@ -71,10 +71,12 @@ fn save_button(app: &mut FiberMapApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             dialogs::save_project(app, ctx, true);
         }
         let saved = app.path.is_some();
-        let r = ui.add_enabled(saved, egui::Button::new("Rename file…"));
-        let r = if saved { r.on_hover_text("Rename the saved .gpkg file") } else { r.on_disabled_hover_text("Save the project first") };
-        if r.clicked() {
-            app.renaming_file = app.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string());
+        let tip = if saved { "Rename the saved .gpkg file" } else { "Not saved yet: pick a name and folder" };
+        if ui.button("Rename file…").on_hover_text(tip).clicked() {
+            match app.path.as_ref().and_then(|p| p.file_stem()) {
+                Some(stem) => app.renaming_file = Some(stem.to_string_lossy().to_string()),
+                None => dialogs::save_project(app, ctx, true),
+            }
         }
         ui.separator();
         menu_heading(ui, "Export");

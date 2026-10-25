@@ -151,7 +151,7 @@ fn rename_file_dialog(app: &mut FiberMapApp, ctx: &egui::Context) {
             decision = Some(true);
         }
         ui.add_space(theme::GAP);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 30.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if primary_button(ui, "Rename", "").clicked() {
                 decision = Some(true);
             }
