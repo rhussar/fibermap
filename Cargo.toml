@@ -58,6 +58,8 @@ name = "FiberMap"
 identifier = "com.fibermap.desktop"
 category = "public.app-category.productivity"
 short_description = "Offline fiber-provider mapping for CIMs"
+# Basemap packs ship inside the .app at Contents/Resources/assets/basemap (cargo-bundle keeps the relative path).
+resources = ["assets/basemap"]
 
 [package.metadata.wix]
 name = "FiberMap"

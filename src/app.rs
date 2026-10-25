@@ -219,10 +219,15 @@ impl Default for FiberMapApp {
 impl FiberMapApp {
     /// Load basemap packs in the background; the map shows a flat background until they arrive.
     pub fn start_basemap_load(&mut self, ctx: &egui::Context) {
+        self.load_basemap_from(ctx, Basemap::search_dirs());
+    }
+
+    /// Load packs from these folders on a worker thread (used at startup and by "Choose folder…").
+    pub fn load_basemap_from(&mut self, ctx: &egui::Context, dirs: Vec<PathBuf>) {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(Basemap::discover());
+            let _ = tx.send(Basemap::discover_in(&dirs));
             ctx.request_repaint();
         });
         self.basemap_loading = Some(rx);

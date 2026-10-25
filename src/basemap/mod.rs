@@ -161,29 +161,52 @@ impl Basemap {
         self.features.is_empty()
     }
 
-    /// Folders searched for `*.fmbasemap`, in order.
+    /// Folders searched for `*.fmbasemap`, in order. All are read-only lookups:
+    /// 1. `basemap/` next to the executable, or `Resources/basemap` inside a macOS .app bundle
+    ///    (what the installer ships).
+    /// 2. A per-machine or per-user deployment folder, where IT can drop packs without
+    ///    reinstalling: `%ProgramData%\FiberMap\basemap`, `%LOCALAPPDATA%\FiberMap\basemap`,
+    ///    `~/Library/Application Support/FiberMap/basemap`, `~/.local/share/fibermap/basemap`.
+    /// 3. Only when the executable lives under a Cargo `target/` directory (a source checkout,
+    ///    never an installed copy): `assets/basemap` at the checkout root.
     pub fn search_dirs() -> Vec<PathBuf> {
         let mut dirs = Vec::new();
-        // Shipped builds look only next to the executable (and inside a macOS .app bundle).
+        #[cfg(feature = "devtools")]
+        if let Some(d) = std::env::var_os("FIBERMAP_BASEMAP_DIR") {
+            dirs.push(PathBuf::from(d));
+        }
         if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
             dirs.push(exe_dir.join("basemap"));
-            dirs.push(exe_dir.join("../Resources/basemap")); // macOS .app bundle
-        }
-        #[cfg(feature = "devtools")]
-        {
-            if let Some(d) = std::env::var_os("FIBERMAP_BASEMAP_DIR") {
-                dirs.insert(0, PathBuf::from(d));
+            dirs.push(exe_dir.join("../Resources/basemap"));
+            dirs.push(exe_dir.join("../Resources/assets/basemap")); // cargo-bundle keeps the relative path
+            let in_cargo_target = exe_dir.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "target");
+            if in_cargo_target {
+                dirs.push(exe_dir.join("../../assets/basemap"));
             }
-            dirs.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/basemap")));
+        }
+        for var in ["ProgramData", "LOCALAPPDATA"] {
+            if let Some(d) = std::env::var_os(var) {
+                dirs.push(PathBuf::from(d).join("FiberMap").join("basemap"));
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            dirs.push(home.join("Library/Application Support/FiberMap/basemap"));
+            dirs.push(home.join(".local/share/fibermap/basemap"));
         }
         dirs
     }
 
     /// Load every pack found in `search_dirs()`. Missing folders are fine; bad packs are skipped with a warning.
     pub fn discover() -> Basemap {
+        Self::discover_in(&Self::search_dirs())
+    }
+
+    /// Load every `*.fmbasemap` in the given folders (first folder wins on duplicate names).
+    pub fn discover_in(dirs: &[PathBuf]) -> Basemap {
         let mut b = Basemap::empty();
         let mut seen = std::collections::HashSet::new();
-        for dir in Self::search_dirs() {
+        for dir in dirs {
             let Ok(rd) = std::fs::read_dir(&dir) else { continue };
             let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == EXT)).collect();
             files.sort();

@@ -48,9 +48,13 @@ The **Basemap** button (top-right of the map) switches between:
 | None | flat background (the old look) |
 
 It also has toggles for city names, county lines, railroads and streets. Basemap packs (`*.fmbasemap`,
-SQLite) are loaded at startup from `$FIBERMAP_BASEMAP_DIR`, a `basemap/` folder next to the
-executable (or `Contents/Resources/basemap` in a macOS bundle), then `assets/basemap/` in this repo.
-They're too big for git, so build them:
+SQLite, read-only) are loaded at startup from, in order: a `basemap/` folder next to the executable
+(or `Contents/Resources/basemap` in a macOS bundle), `assets/basemap/` when run from a source checkout's `target/` directory, and the
+deployment folders `%ProgramData%\FiberMap\basemap`, `%LOCALAPPDATA%\FiberMap\basemap`,
+`~/Library/Application Support/FiberMap/basemap`. "Choose folder…" in the Basemap menu loads packs
+from anywhere for the current session. (`$FIBERMAP_BASEMAP_DIR` is honored only with the `devtools`
+feature.) `scripts/build-release.sh` copies the packs next to the binary. They're too big for git,
+so build them:
 
 ```bash
 scripts/fetch_basemap_sources.sh build/basemap_src     # ~240 MB download, needs network once

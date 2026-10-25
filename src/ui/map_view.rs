@@ -317,9 +317,16 @@ fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
             if app.basemap_loading.is_some() {
                 muted(ui, "Loading basemap…");
             } else if app.basemap.is_empty() {
-                muted(ui, "No basemap packs found. Put .fmbasemap files in a basemap folder next to the app.");
+                muted(ui, "No basemap packs found.");
+                ui.label(RichText::new("Expected in a 'basemap' folder next to the app or in the FiberMap application-data folder.").small().color(theme::MUTED));
             } else {
                 muted(ui, "Public domain: US Census TIGER/Line, Natural Earth.");
+            }
+            if button(ui, "Choose folder…", "Load .fmbasemap packs from another folder for this session").clicked() {
+                if let Some(dir) = rfd::FileDialog::new().set_title("Choose a folder with .fmbasemap packs").pick_folder() {
+                    app.load_basemap_from(ui.ctx(), vec![dir]);
+                }
+                ui.close();
             }
         });
     });

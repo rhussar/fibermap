@@ -10,4 +10,12 @@ BIN=target/release/fibermap; [ -f "$BIN.exe" ] && BIN="$BIN.exe"
 if command -v strings >/dev/null && strings "$BIN" | grep -q "$HOME"; then
   echo "build-machine path leaked into $BIN" >&2; exit 1
 fi
+# Ship the offline basemap packs next to the binary (what the installer and the DMG/MSI steps pick up).
+mkdir -p target/release/basemap
+if ls assets/basemap/*.fmbasemap >/dev/null 2>&1; then
+  cp assets/basemap/*.fmbasemap target/release/basemap/
+  echo "basemap packs: $(ls assets/basemap/*.fmbasemap | wc -l | tr -d ' ') copied to target/release/basemap"
+else
+  echo "warning: no basemap packs in assets/basemap (run scripts/fetch_basemap_sources.sh && scripts/build_basemap.py); the app will draw a plain background" >&2
+fi
 echo "built $BIN"
