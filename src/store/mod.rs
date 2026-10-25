@@ -93,7 +93,9 @@ pub fn save(project: &Project, path: &Path) -> Result<()> {
 }
 
 pub fn load(path: &Path) -> Result<Project> {
-    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    // A .gpkg from outside is untrusted input: no schema-level code, strict page checks, no writes.
+    conn.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA cell_size_check = ON; PRAGMA query_only = ON;")?;
     let mut project = Project::default();
     let meta = |k: &str| -> Result<Option<String>> {
         let mut s = conn.prepare("SELECT value FROM fibermap_meta WHERE key=?1")?;
@@ -114,7 +116,7 @@ pub fn load(path: &Path) -> Result<Project> {
         .collect::<std::result::Result<_, _>>()?;
     project.layers = layers;
 
-    let mut fs = conn.prepare("SELECT fid, geom, layer_id, name, folder, class, stroke, width, fill, fill_opacity, visible FROM features ORDER BY fid")?;
+    let mut fs = conn.prepare("SELECT fid, geom, layer_id, name, folder, class, stroke, width, fill, fill_opacity, visible FROM features ORDER BY fid LIMIT 2000000")?;
     let rows = fs.query_map([], |r| {
         let blob: Vec<u8> = r.get(1)?;
         Ok((

@@ -1,6 +1,7 @@
 use super::components::*;
 use super::{dialogs, theme};
 use crate::app::{class_spec, Confirm, FiberMapApp, InspectorTab, Page, Tool, CLASSES};
+use crate::ui::statusbar::group;
 use crate::model::{Geometry, RouteClass};
 use egui::RichText;
 
@@ -9,7 +10,8 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         ui,
         &mut app.tab,
         &[
-            (InspectorTab::Clean, "Clean", "Fix geometry, classify routes, clip to a market"),
+            (InspectorTab::Clean, "Clean", "Fix geometry and classify routes"),
+            (InspectorTab::Market, "Market", "Footprint outline and clip to a market area"),
             (InspectorTab::Style, "Style", "Colors and line weights by route class"),
             (InspectorTab::Export, "Export", "Presentation and data exports"),
         ],
@@ -19,6 +21,7 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         selected_card(app, ui);
         match app.tab {
             InspectorTab::Clean => clean_tab(app, ui),
+            InspectorTab::Market => market_tab(app, ui),
             InspectorTab::Style => style_tab(app, ui),
             InspectorTab::Export => export_tab(app, ui),
         }
@@ -53,9 +56,9 @@ fn selected_card(app: &mut FiberMapApp, ui: &mut egui::Ui) {
             meta.push_str(&format!(" · {:.1} mi", miles));
         }
         if !folder.is_empty() {
-            meta.push_str(&format!(" · {folder}"));
+            meta.push_str(&format!(" · {}", folder.rsplit('/').next().unwrap_or(&folder)));
         }
-        muted(ui, meta);
+        ui.add(egui::Label::new(RichText::new(meta).color(theme::MUTED)).truncate()).on_hover_text(if folder.is_empty() { String::new() } else { format!("Folder: {folder}") });
         ui.add_space(4.0);
         let opts: Vec<(RouteClass, &str)> = CLASSES.iter().map(|c| (c.id, c.label)).collect();
         dropdown(ui, "selclass", &mut new_class, &opts, "Route class of this feature");
@@ -124,18 +127,18 @@ fn clean_tab(app: &mut FiberMapApp, ui: &mut egui::Ui) {
             number(ui, &mut app.cleanup.simplify_m, 0.0..=1000.0, 1.0, " m", "Douglas-Peucker tolerance. 0 keeps every vertex.");
         });
         ui.add_space(4.0);
-        if primary_button_wide(ui, "Run cleanup", "Apply the checked fixes to this layer").clicked() {
-            app.run_cleanup();
+        let ctx = ui.ctx().clone();
+        let busy = app.tasks.busy.is_some();
+        if ui.add_enabled(!busy, egui::Button::new(RichText::new("Run cleanup").color(egui::Color32::WHITE).strong()).fill(theme::ACCENT).min_size(egui::vec2(ui.available_width(), 32.0))).on_hover_text("Apply the checked fixes to this layer. Undo with ⌘Z.").clicked() {
+            app.run_cleanup(&ctx);
         }
         if let Some(r) = &app.last_cleanup {
-            let rows = vec![
-                ("Features".into(), format!("{} → {}", r.before, r.after)),
-                ("Vertices".into(), format!("{} → {}", super::statusbar::group(r.vertices_before), super::statusbar::group(r.vertices_after))),
-                ("Repaired".into(), r.invalid_fixed.to_string()),
-                ("Duplicates removed".into(), r.removed_duplicates.to_string()),
-                ("Segments merged".into(), r.merged_segments.to_string()),
-                ("Empty removed".into(), (r.removed_empty + r.stray_points_removed).to_string()),
-            ];
+            let mut rows = vec![("Features".to_string(), format!("{} → {}", group(r.before), group(r.after))), ("Vertices".into(), format!("{} → {}", group(r.vertices_before), group(r.vertices_after)))];
+            for (k, v) in [("Repaired", r.invalid_fixed), ("Duplicates removed", r.removed_duplicates), ("Segments merged", r.merged_segments), ("Empty removed", r.removed_empty + r.stray_points_removed)] {
+                if v > 0 {
+                    rows.push((k.into(), group(v)));
+                }
+            }
             inset(ui, |ui| kv_table(ui, "cleanrep", &rows));
         }
     });
@@ -158,6 +161,14 @@ fn clean_tab(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         }
     });
 
+}
+
+fn market_tab(app: &mut FiberMapApp, ui: &mut egui::Ui) {
+    if need_layer(app, ui) {
+        return;
+    }
+    let layer_name = app.active().map(|l| l.name.clone()).unwrap_or_default();
+    ui.add(egui::Label::new(RichText::new(&layer_name).strong().size(14.0)).truncate());
     section(ui, "Footprint", |ui| {
         ui.horizontal(|ui| {
             muted(ui, "Tightness");
@@ -239,17 +250,20 @@ fn export_tab(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     section(ui, "Layout", |ui| {
         text_input(ui, &mut app.export.title, "Title", "Printed at the top of the PDF");
         text_input(ui, &mut app.export.subtitle, "Subtitle (optional)", "");
-        text_input(ui, &mut app.export.source, "Source note", "Small print at the bottom of the PDF");
+        text_area(ui, &mut app.export.source, "Source note", 2, "Small print at the bottom of the PDF");
         ui.horizontal(|ui| {
-            let w = ui.available_width();
+            let w = (ui.available_width() - theme::GAP) / 2.0;
             ui.scope(|ui| {
-                ui.set_width(w * 0.55);
+                ui.set_width(w);
                 dropdown(ui, "page", &mut app.export.page, &[(Page::Slide, "16:9 slide"), (Page::Letter, "Letter landscape")], "Page size for PDF and SVG");
             });
-            let mut s = app.export.scale as f64;
-            if number(ui, &mut s, 1.0..=4.0, 0.5, "× detail", "Render scale. 3× gives print-quality output from the current view.").changed() {
-                app.export.scale = s as f32;
-            }
+            let mut q = if app.export.scale >= 3.0 { 3 } else if app.export.scale >= 2.0 { 2 } else { 1 };
+            ui.scope(|ui| {
+                ui.set_width(w);
+                if dropdown(ui, "quality", &mut q, &[(1, "Screen quality"), (2, "2× quality"), (3, "Print quality")], "Rendering detail. Print quality is 3× the screen resolution.") {
+                    app.export.scale = q as f32;
+                }
+            });
         });
         muted(ui, "Exports use the current map view. Frame it first.");
     });

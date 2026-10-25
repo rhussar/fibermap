@@ -16,6 +16,11 @@ deny = [
   { crate = "tauri-plugin-http" },
   { crate = "tauri-plugin-updater" },
   { crate = "tauri-plugin-shell" },
+  { crate = "open" },
+  { crate = "webbrowser" },
+  { crate = "ehttp" },
+  { crate = "tokio" },
+  { crate = "curl" },
 ]
 
 [sources]

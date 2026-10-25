@@ -177,11 +177,13 @@ fn geom_key(g: &Geometry) -> String {
     }
 }
 
-/// Remove features with identical geometry (direction-insensitive for lines). Returns count removed.
+/// Remove features with identical name and geometry (direction-insensitive for lines). Keying on
+/// the name keeps byte-identical shapes that belong to different owners, e.g. FCC hexes two
+/// providers both serve. Returns count removed.
 pub fn dedupe(features: &mut Vec<Feature>) -> usize {
     let mut seen = HashSet::new();
     let n = features.len();
-    features.retain(|f| seen.insert(geom_key(&f.geometry)));
+    features.retain(|f| seen.insert((f.name.clone(), geom_key(&f.geometry))));
     n - features.len()
 }
 
@@ -346,12 +348,15 @@ pub fn simplify_all(features: &mut [Feature], tol_m: f64) {
 
 /// Build a footprint polygon around all route vertices (concave hull). `concavity` ~ 1.0 tight, 4.0+ loose.
 pub fn footprint(features: &[Feature], concavity: f64) -> Option<Geometry> {
+    // Thin the input first: the hull only needs the shape, not every vertex of every lateral.
+    let total: usize = vertex_count(features);
+    let tol_m = if total > 200_000 { 60.0 } else if total > 50_000 { 25.0 } else { 0.0 };
     let pts: Vec<GPoint<f64>> = features
         .iter()
         .flat_map(|f| match &f.geometry {
             Geometry::Point(c) => vec![*c],
-            Geometry::Line(c) => c.clone(),
-            Geometry::Polygon(r) => r.first().cloned().unwrap_or_default(),
+            Geometry::Line(c) => if tol_m > 0.0 { simplify_line(c, tol_m) } else { c.clone() },
+            Geometry::Polygon(r) => r.first().map(|r| if tol_m > 0.0 { simplify_line(r, tol_m) } else { r.clone() }).unwrap_or_default(),
         })
         .map(|c| GPoint::new(c[0], c[1]))
         .collect();

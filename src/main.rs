@@ -40,7 +40,8 @@ impl eframe::App for Shell {
                         self.app.selected = Some((lid, fid));
                         self.app.map_dirty = true;
                     }
-                    Ok("cleaned") => self.app.run_cleanup(),
+                    Ok("cleaned") => self.app.run_cleanup(&ctx),
+                    Ok("market") => self.app.tab = fibermap_lib::app::InspectorTab::Market,
                     _ => {}
                 }
                 use fibermap_lib::basemap::Theme;
@@ -58,7 +59,7 @@ impl eframe::App for Shell {
                 }
                 self.app.map_dirty = true;
             }
-            if self.scene_done && self.frame > self.scene_frame + 4 && !self.shot_requested {
+            if self.scene_done && self.frame > self.scene_frame + 6 && !self.shot_requested && !self.app.tasks.render_in_flight && self.app.tasks.busy.is_none() && !self.app.map_dirty {
                 self.shot_requested = true;
                 let out = self.screenshot.clone().unwrap();
                 let ctx2 = ctx.clone();
@@ -86,6 +87,11 @@ fn main() -> eframe::Result {
             fibermap_lib::ui::theme::apply(&cc.egui_ctx);
             let mut app = FiberMapApp::default();
             app.start_basemap_load(&cc.egui_ctx);
+            // `fibermap a.kmz b.kml` (and Windows "Open with") imports the files at startup.
+            let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect();
+            if !files.is_empty() {
+                app.import(&cc.egui_ctx, files);
+            }
             Ok(Box::new(Shell { app, screenshot: std::env::var_os("FIBERMAP_SCREENSHOT").map(PathBuf::from), frame: 0, shot_requested: false, scene_done: false, scene_frame: 0 }))
         }),
     )

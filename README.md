@@ -89,6 +89,31 @@ src/basemap/       basemap packs: loading, R-tree, tile cache, themes
 
 Every action has a tooltip. Panels only compose `components.rs`; add new widgets there.
 
+## Performance
+
+Measured on a synthetic 35 MB KML (12,000 routes, 1.44 M vertices), release build, M-series Mac:
+
+| Step | Time |
+|---|---|
+| Parse KMZ | ~0.4 s |
+| Render frame at 2880×1800 (Retina) | ~40–60 ms (parallel bands + level-of-detail cache) |
+| Cleanup (repair, dedupe, merge) | ~0.6 s, off the UI thread |
+| Footprint hull | ~0.15 s |
+| Save / load GeoPackage | 0.18 s / 0.05 s |
+
+Rendering runs on a worker thread; while a frame renders, the previous frame is reprojected so
+panning and zooming never stall. Reproduce with
+`FIBERMAP_BENCH=big.kmz cargo test --release --test bench -- --nocapture --ignored`.
+
+## Hardening checklist
+
+- No networking crates in the dependency tree (`cargo deny check` fails the build if one appears).
+- Parser caps: 2 M placemarks, 60 M vertices, 512 nesting levels, 512 MiB per document; DOCTYPE rejected.
+- KMZ: 2,000 entries, 2 GiB total, 200:1 ratio, path traversal rejected.
+- Project files open read-only with `trusted_schema=OFF`, `cell_size_check=ON`, `query_only=ON`.
+- Worker threads catch panics; a hostile file produces an error toast, never a crash.
+- `tests/hostile_input.rs`: property tests feeding random bytes and XML fragments to every parser.
+
 ## Security model (bank IT review)
 
 - **No network.** No HTTP client anywhere (`deny.toml` bans networking crates from the dependency tree).

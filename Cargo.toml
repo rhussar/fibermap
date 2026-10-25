@@ -35,7 +35,6 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 egui = "0.37"
 rfd = "0.17"
 tiny-skia = "0.12"
-open = "5"
 
 [dev-dependencies]
 proptest = "1"

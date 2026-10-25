@@ -1,7 +1,8 @@
 use super::components::*;
 use super::statusbar::{fmt_miles, group};
 use super::theme;
-use crate::app::{class_spec, Confirm, FiberMapApp, CLASSES};
+use crate::app::{Confirm, FiberMapApp, CLASSES};
+use crate::model::RouteClass;
 use egui::RichText;
 
 pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
@@ -44,24 +45,11 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     let mut finish_rename: Option<Option<String>> = None;
 
     let r = card(ui, active, |ui| {
+        // Header: buttons are laid out first (right to left) so the name truncates into the space left.
         ui.horizontal(|ui| {
             let mut v = visible;
             if toggle(ui, &mut v, "", "Show on map").changed() {
                 toggled = Some(v);
-            }
-            if let Some((rid, text)) = app.renaming_layer.as_mut().filter(|(rid, _)| *rid == id) {
-                let _ = rid;
-                let r = ui.add(egui::TextEdit::singleline(text).desired_width(ui.available_width() - 60.0));
-                r.request_focus();
-                if r.lost_focus() {
-                    finish_rename = Some(if ui.input(|i| i.key_pressed(egui::Key::Enter)) { Some(text.clone()) } else { None });
-                }
-            } else {
-                let label = ui.add(egui::Label::new(RichText::new(&name).strong()).truncate().sense(egui::Sense::click()));
-                if label.double_clicked() {
-                    app.renaming_layer = Some((id, name.clone()));
-                }
-                label.on_hover_text("Double-click to rename");
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, "×", "Remove layer").clicked() {
@@ -70,6 +58,21 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
                 if icon_button(ui, "Fit", "Zoom to layer").clicked() {
                     zoom = true;
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if let Some((_, text)) = app.renaming_layer.as_mut().filter(|(rid, _)| *rid == id) {
+                        let r = ui.add(egui::TextEdit::singleline(text).desired_width(ui.available_width()));
+                        r.request_focus();
+                        if r.lost_focus() {
+                            finish_rename = Some(if ui.input(|i| i.key_pressed(egui::Key::Enter)) { Some(text.clone()) } else { None });
+                        }
+                    } else {
+                        let label = ui.add(egui::Label::new(RichText::new(&name).strong()).truncate().sense(egui::Sense::click()));
+                        if label.double_clicked() {
+                            app.renaming_layer = Some((id, name.clone()));
+                        }
+                        label.on_hover_text("Double-click to rename");
+                    }
+                });
             });
         });
         let mut meta = format!("{} features", group(count));
@@ -94,7 +97,7 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
                 egui::Grid::new(format!("cls{id}")).num_columns(2).spacing([12.0, 2.0]).show(ui, |ui| {
                     for (c, mi) in by_class {
                         ui.horizontal(|ui| {
-                            swatch(ui, color_from_hex(c.color), c.id == crate::model::RouteClass::Footprint, c.width);
+                            swatch(ui, color_from_hex(c.color), c.id == RouteClass::Footprint, c.width);
                             muted(ui, c.label);
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -105,6 +108,9 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
                 });
             }
         }
+        if active {
+            folders(app, ui, id);
+        }
     });
     if r.response.interact(egui::Sense::click()).clicked() {
         app.active_layer = Some(id);
@@ -113,12 +119,12 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
         if let Some(l) = app.project.layer_mut(id) {
             l.visible = v;
         }
-        app.dirty = true;
-        app.map_dirty = true;
+        app.view_changed();
     }
     if let Some(done) = finish_rename {
         app.renaming_layer = None;
         if let Some(n) = done.map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && *s != name) {
+            app.checkpoint("rename layer");
             if let Some(l) = app.project.layer_mut(id) {
                 l.name = n.clone();
             }
@@ -132,7 +138,65 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     if remove {
         app.confirm = Some(Confirm::RemoveLayer(id));
     }
-    let _ = class_spec;
+}
+
+/// KML folders inside the active layer: show/hide, reclassify or delete a whole folder at once.
+fn folders(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
+    let list = app.folders(id);
+    if list.len() < 2 && list.first().map(|f| f.0.is_empty()).unwrap_or(true) {
+        return;
+    }
+    ui.add_space(6.0);
+    let header = format!("{} folder{}", list.len(), if list.len() == 1 { "" } else { "s" });
+    let open = egui::CollapsingHeader::new(RichText::new(header).color(theme::MUTED)).default_open(app.folders_open).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let mut set_visible: Option<(String, bool)> = None;
+        let mut set_class: Option<(String, RouteClass)> = None;
+        let mut delete: Option<String> = None;
+        for (folder, count, vis, shown) in &list {
+            let short = folder.rsplit('/').next().unwrap_or(folder);
+            let display = if short.is_empty() { "(no folder)" } else { short };
+            ui.horizontal(|ui| {
+                let mut v = *shown;
+                if ui.checkbox(&mut v, "").on_hover_text("Show this folder").changed() {
+                    set_visible = Some((folder.clone(), v));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.menu_button("...", |ui| {
+                        ui.set_min_width(180.0);
+                        muted(ui, "Set class");
+                        for c in CLASSES.iter() {
+                            if ui.button(c.label).clicked() {
+                                set_class = Some((folder.clone(), c.id));
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button(RichText::new("Delete folder").color(theme::DANGER)).clicked() {
+                            delete = Some(folder.clone());
+                            ui.close();
+                        }
+                    })
+                    .response
+                    .on_hover_text("Reclassify or delete every feature in this folder");
+                    muted(ui, if vis == count { group(*count) } else { format!("{}/{}", group(*vis), group(*count)) });
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(display).truncate()).on_hover_text(if folder.is_empty() { "Features outside any folder".to_string() } else { folder.clone() });
+                    });
+                });
+            });
+        }
+        if let Some((f, v)) = set_visible {
+            app.folder_set_visible(id, &f, v);
+        }
+        if let Some((f, c)) = set_class {
+            app.folder_set_class(id, &f, c);
+        }
+        if let Some(f) = delete {
+            app.confirm = Some(Confirm::DeleteFolder(id, f));
+        }
+    });
+    app.folders_open = open.fully_open();
 }
 
 fn import_summary(app: &mut FiberMapApp, ui: &mut egui::Ui) {
@@ -143,7 +207,7 @@ fn import_summary(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     section(ui, "Last import", |ui| {
         for (name, r) in &app.last_import {
             inset(ui, |ui| {
-                ui.label(RichText::new(name).strong());
+                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                 let mut rows = vec![("Features".to_string(), group(r.features))];
                 if r.dropped > 0 {
                     rows.push(("Invalid, dropped".into(), group(r.dropped)));
@@ -151,9 +215,11 @@ fn import_summary(app: &mut FiberMapApp, ui: &mut egui::Ui) {
                 if r.extended_data_stripped > 0 {
                     rows.push(("Metadata stripped".into(), group(r.extended_data_stripped)));
                 }
-                let links = r.network_links_ignored.len() + r.remote_hrefs_ignored.len();
-                if links > 0 {
-                    rows.push(("Network links blocked".into(), group(links)));
+                if !r.network_links_ignored.is_empty() {
+                    rows.push(("Network links blocked".into(), group(r.network_links_ignored.len())));
+                }
+                if !r.remote_hrefs_ignored.is_empty() {
+                    rows.push(("Remote references blocked".into(), group(r.remote_hrefs_ignored.len())));
                 }
                 kv_table(ui, &format!("imp{name}"), &rows);
                 for u in r.network_links_ignored.iter().chain(r.remote_hrefs_ignored.iter()) {

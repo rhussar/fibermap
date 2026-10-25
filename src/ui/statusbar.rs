@@ -9,10 +9,15 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
             let layers = app.project.layers.len();
-            let (verts, miles) = app.project.layers.iter().filter_map(|l| app.metrics_for(l.id)).fold((0, 0.0), |(v, m), x| (v + x.vertices, m + x.total_miles));
+            let (verts, miles, sqmi) = app.project.layers.iter().filter_map(|l| app.metrics_for(l.id)).fold((0, 0.0, 0.0), |(v, m, a), x| (v + x.vertices, m + x.total_miles, a + x.footprint_sqmi));
             muted(ui, format!("{layers} layer{}", if layers == 1 { "" } else { "s" }));
             muted(ui, format!("{} vertices", group(verts)));
-            muted(ui, format!("{} route mi", fmt_miles(miles)));
+            if miles > 0.0 {
+                muted(ui, format!("{} route mi", fmt_miles(miles)));
+            }
+            if sqmi > 0.0 {
+                muted(ui, format!("{} sq mi", group(sqmi.round() as usize)));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
                 muted(ui, format!("zoom {:.1}", app.viewport.zoom));

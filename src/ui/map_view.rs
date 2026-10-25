@@ -2,19 +2,22 @@
 
 use super::components::*;
 use super::theme;
-use crate::app::{class_spec, FiberMapApp, Tool};
+use crate::app::{FiberMapApp, Tool};
 use crate::basemap::Theme;
-use crate::render::{render, RenderOptions};
+use crate::render::RenderOptions;
 use egui::{Color32, Pos2, Rect, RichText, Sense, TextureHandle, TextureOptions, Vec2};
 use std::time::Duration;
 
 pub struct MapTexture {
     pub handle: TextureHandle,
     pub size: [usize; 2],
+    /// Viewport (logical pixels) the texture was rendered for.
+    pub vp: crate::viewport::Viewport,
 }
 
 thread_local! {
     static TEXTURE: std::cell::RefCell<Option<MapTexture>> = const { std::cell::RefCell::new(None) };
+    static REQUESTED: std::cell::Cell<Option<(crate::viewport::Viewport, [usize; 2])>> = const { std::cell::Cell::new(None) };
 }
 
 pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
@@ -33,27 +36,58 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     let response = ui.allocate_rect(rect, Sense::click_and_drag());
     handle_input(app, ui, &response, rect);
 
-    if app.map_dirty {
+    // 1. Upload any finished frame.
+    if let Some(frame) = app.tasks.take_frame() {
+        let size = [frame.width as usize, frame.height as usize];
+        let img = egui::ColorImage::from_rgba_premultiplied(size, &frame.rgba_premul);
+        let mut vp = frame.vp;
+        vp.width /= ppp as f64;
+        vp.height /= ppp as f64;
+        vp.zoom -= (ppp as f64).log2();
+        TEXTURE.with(|t| {
+            let mut t = t.borrow_mut();
+            match t.as_mut() {
+                Some(tex) if tex.size == size => {
+                    tex.handle.set(img, TextureOptions::LINEAR);
+                    tex.vp = vp;
+                }
+                _ => *t = Some(MapTexture { handle: ui.ctx().load_texture("map", img, TextureOptions::LINEAR), size, vp }),
+            }
+        });
+    }
+
+    // 2. Request a render when the view or data changed and no render is running. Renders are
+    //    coalesced: while one runs, the latest viewport wins when it finishes.
+    let want = (app.viewport, [px_w, px_h]);
+    let requested = REQUESTED.with(|r| r.get());
+    let view_moved = requested.map(|(v, s)| v != app.viewport || s != [px_w, px_h]).unwrap_or(true);
+    if (app.map_dirty || view_moved) && !app.tasks.render_in_flight {
+        app.refresh_scene();
         let mut vp = app.viewport;
         vp.width *= ppp as f64;
         vp.height *= ppp as f64;
         vp.zoom += (ppp as f64).log2();
-        let layers: Vec<&crate::model::Layer> = app.project.layers.iter().collect();
-        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: ppp, basemap: app.basemap_render() };
-        let pm = render(&layers, &vp, px_w as u32, px_h as u32, &opts);
-        let img = egui::ColorImage::from_rgba_premultiplied([px_w, px_h], pm.data());
-        TEXTURE.with(|t| {
-            let mut t = t.borrow_mut();
-            match t.as_mut() {
-                Some(tex) if tex.size == [px_w, px_h] => tex.handle.set(img, TextureOptions::LINEAR),
-                _ => *t = Some(MapTexture { handle: ui.ctx().load_texture("map", img, TextureOptions::LINEAR), size: [px_w, px_h] }),
-            }
-        });
+        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: ppp, basemap: app.basemap_render(), lod: Some(app.scene.clone()) };
+        app.tasks.render(ui.ctx().clone(), app.scene.clone(), vp, px_w as u32, px_h as u32, opts);
+        REQUESTED.with(|r| r.set(Some(want)));
         app.map_dirty = false;
     }
+    if app.tasks.render_in_flight {
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+    }
+
+    // 3. Draw the last texture, reprojected to the current view so panning and zooming feel
+    //    instant even while the next frame renders.
     TEXTURE.with(|t| {
         if let Some(tex) = t.borrow().as_ref() {
-            ui.painter().image(tex.handle.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            let scale = 2f64.powf(app.viewport.zoom - tex.vp.zoom) as f32;
+            let (cx, cy) = app.viewport.to_screen(tex.vp.center);
+            let size = Vec2::new(tex.vp.width as f32 * scale, tex.vp.height as f32 * scale);
+            let center = Pos2::new(rect.left() + cx as f32, rect.top() + cy as f32);
+            let img_rect = Rect::from_center_size(center, size);
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.rect_filled(rect, 0.0, Color32::from_rgb(theme::MAP_BG[0], theme::MAP_BG[1], theme::MAP_BG[2]));
+            painter.image(tex.handle.id(), img_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         }
     });
 
@@ -128,19 +162,21 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
         }
     });
 
-    // Legend (bottom-left).
-    let classes = app.used_classes();
-    if !classes.is_empty() {
-        let h = 46.0 + classes.len() as f32 * 24.0;
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0 - h), Vec2::new(200.0, h))));
+    // Legend (bottom-left), built from the styles actually drawn.
+    let legend = app.legend();
+    if !legend.is_empty() {
+        let titled = !app.project.name.trim().is_empty();
+        let h = 22.0 + if titled { 24.0 } else { 0.0 } + legend.len() as f32 * 24.0;
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0 - h), Vec2::new(220.0, h))));
         overlay(&mut child, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            ui.label(RichText::new(&app.project.name).strong());
-            for c in classes {
-                let s = class_spec(c);
+            if titled {
+                ui.add(egui::Label::new(RichText::new(&app.project.name).strong()).truncate());
+            }
+            for e in legend {
                 ui.horizontal(|ui| {
-                    swatch(ui, color_from_hex(s.color), c == crate::model::RouteClass::Footprint, s.width);
-                    ui.label(s.label);
+                    swatch(ui, color_from_hex(&e.color), e.is_fill, e.width);
+                    ui.add(egui::Label::new(&e.label).truncate());
                 });
             }
         });

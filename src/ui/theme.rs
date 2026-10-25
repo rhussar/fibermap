@@ -22,7 +22,7 @@ pub const PAD: f32 = 16.0; // panel padding
 pub const GAP: f32 = 8.0; // between widgets
 pub const GAP_LG: f32 = 20.0; // between sections
 pub const RADIUS: u8 = 6;
-pub const SIDEBAR_W: f32 = 272.0;
+pub const SIDEBAR_W: f32 = 292.0;
 pub const INSPECTOR_W: f32 = 312.0;
 
 pub fn apply(ctx: &egui::Context) {

@@ -16,18 +16,33 @@ pub enum TaskResult {
     Saved(Result<PathBuf>),
     Opened(Result<(Project, PathBuf)>),
     Exported(Result<(String, PathBuf)>),
+    Cleaned { layer_id: u64, features: Vec<crate::model::Feature>, report: crate::geom::CleanupReport },
+}
+
+/// A finished map render for the UI to upload as a texture.
+pub struct Frame {
+    pub vp: Viewport,
+    pub width: u32,
+    pub height: u32,
+    pub rgba_premul: Vec<u8>,
+    pub generation: u64,
 }
 
 pub struct Tasks {
     tx: Sender<TaskResult>,
     rx: Receiver<TaskResult>,
     pub busy: Option<String>,
+    frame_tx: Sender<Frame>,
+    frame_rx: Receiver<Frame>,
+    pub render_in_flight: bool,
+    pub render_generation: u64,
 }
 
 impl Default for Tasks {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Tasks { tx, rx, busy: None }
+        let (frame_tx, frame_rx) = channel();
+        Tasks { tx, rx, busy: None, frame_tx, frame_rx, render_in_flight: false, render_generation: 0 }
     }
 }
 
@@ -44,9 +59,44 @@ impl Tasks {
         self.busy = Some(label.to_string());
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let r = f();
+            // A panic in a worker must never take the app down: surface it as an export error.
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+                .unwrap_or_else(|_| TaskResult::Exported(Err(crate::error::FmError::Other("internal error while processing the file".into()))));
             let _ = tx.send(r);
             ctx.request_repaint();
+        });
+    }
+
+    /// Latest finished frame, if any (older queued frames are dropped).
+    pub fn take_frame(&mut self) -> Option<Frame> {
+        let mut last = None;
+        for f in self.frame_rx.try_iter() {
+            last = Some(f);
+        }
+        if last.is_some() {
+            self.render_in_flight = false;
+        }
+        last
+    }
+
+    /// Render the scene on a worker thread. Only one render runs at a time; callers re-request when the view changes.
+    pub fn render(&mut self, ctx: egui::Context, scene: Arc<render::Scene>, vp: Viewport, width: u32, height: u32, opts: RenderOptions) {
+        self.render_in_flight = true;
+        self.render_generation += 1;
+        let generation = self.render_generation;
+        let tx = self.frame_tx.clone();
+        std::thread::spawn(move || {
+            let layers: Vec<&Layer> = scene.layers.iter().collect();
+            let pm = render::render_parallel(&layers, &vp, width, height, &opts);
+            let _ = tx.send(Frame { vp, width: pm.width(), height: pm.height(), rgba_premul: pm.take(), generation });
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn cleanup(&mut self, ctx: egui::Context, layer_id: u64, mut features: Vec<crate::model::Feature>, opts: crate::geom::CleanupOptions) {
+        self.spawn("Cleaning…", ctx, move || {
+            let report = crate::geom::cleanup(&mut features, &opts);
+            TaskResult::Cleaned { layer_id, features, report }
         });
     }
 
@@ -57,7 +107,9 @@ impl Tasks {
                     .into_iter()
                     .map(|p| {
                         let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                        kml::import_path(&p).map(|i| (name, i.features, i.report))
+                        std::panic::catch_unwind(|| kml::import_path(&p))
+                            .unwrap_or_else(|_| Err(crate::error::FmError::Rejected("the file triggered an internal error and was not imported".into())))
+                            .map(|i| (name, i.features, i.report))
                     })
                     .collect(),
             )

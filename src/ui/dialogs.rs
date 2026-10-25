@@ -33,7 +33,7 @@ pub fn save_project(app: &mut FiberMapApp, ctx: &egui::Context, save_as: bool) {
         app.path.clone().unwrap()
     };
     if let Some(stem) = path.file_stem() {
-        if app.project.name == "Untitled deal" {
+        if app.project.name.trim().is_empty() {
             app.project.name = stem.to_string_lossy().to_string();
             app.export.title = app.project.name.clone();
         }

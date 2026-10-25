@@ -4,10 +4,72 @@
 use crate::basemap::{self, Basemap};
 use crate::model::{Coord, Geometry, Layer};
 use crate::viewport::Viewport;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
 
-#[derive(Clone, Debug)]
+/// Pre-simplified copies of every line/ring per zoom bucket, built lazily on first use. At far
+/// zooms a 3,000-vertex backbone collapses to a few dozen points, so panning a 50 MB file stays
+/// cheap. Keyed by (feature id, ring index, bucket). Dropped whenever the project changes.
+type LodKey = (u64, u16, u8);
+
+#[derive(Default)]
+pub struct LodCache {
+    map: Mutex<HashMap<LodKey, Arc<Vec<Coord>>>>,
+}
+
+impl LodCache {
+    /// Zoom bucket: every 2 zoom levels up to 16, above which the original vertices are used.
+    pub fn bucket(zoom: f64) -> u8 {
+        ((zoom.max(0.0) / 2.0).floor() as u8 * 2).min(16)
+    }
+
+    pub fn get(&self, fid: u64, ring: u16, bucket: u8, coords: &[Coord]) -> Arc<Vec<Coord>> {
+        if bucket >= 16 || coords.len() < 16 {
+            return Arc::new(coords.to_vec());
+        }
+        let key = (fid, ring, bucket);
+        if let Some(v) = self.map.lock().unwrap().get(&key) {
+            return v.clone();
+        }
+        // 0.75 px at this bucket's zoom, in meters at the equator-ish scale (good enough for thinning).
+        let tol_m = 0.75 * 40_075_016.686 / (256.0 * 2f64.powi(bucket as i32));
+        let v = Arc::new(crate::geom::simplify_line(coords, tol_m));
+        self.map.lock().unwrap().insert(key, v.clone());
+        v
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.lock().unwrap().len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Everything a render needs, shareable with a worker thread.
+pub struct Scene {
+    pub layers: Vec<Layer>,
+    pub lod: LodCache,
+    /// Per-feature lon/lat bounds, computed once.
+    pub bbox: HashMap<u64, [f64; 4]>,
+}
+
+impl Scene {
+    pub fn new(layers: Vec<Layer>) -> Arc<Scene> {
+        let mut bbox = HashMap::with_capacity(layers.iter().map(|l| l.features.len()).sum());
+        for l in &layers {
+            for f in &l.features {
+                if let Some(b) = crate::model_iter::bounds(std::iter::once(&f.geometry)) {
+                    bbox.insert(f.id, b);
+                }
+            }
+        }
+        Arc::new(Scene { layers, lod: LodCache::default(), bbox })
+    }
+}
+
+#[derive(Clone)]
 pub struct RenderOptions {
     pub background: [u8; 3],
     pub selected: Option<(u64, u64)>, // (layer, feature)
@@ -16,11 +78,13 @@ pub struct RenderOptions {
     pub scale: f32,
     /// Drawn under the layers instead of the flat background.
     pub basemap: Option<(Arc<Basemap>, basemap::Settings)>,
+    /// Level-of-detail cache; `None` renders every vertex (exports).
+    pub lod: Option<Arc<Scene>>,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
-        RenderOptions { background: [0xee, 0xf1, 0xf5], selected: None, draw_ring: Vec::new(), scale: 1.0, basemap: None }
+        RenderOptions { background: [0xee, 0xf1, 0xf5], selected: None, draw_ring: Vec::new(), scale: 1.0, basemap: None, lod: None }
     }
 }
 
@@ -100,6 +164,21 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
     }
     let id = Transform::identity();
     let mut paint = Paint { anti_alias: true, ..Default::default() };
+    // Logical zoom (independent of the device pixel ratio folded into `vp.zoom`).
+    let bucket = LodCache::bucket(vp.zoom - (opts.scale as f64).log2());
+    let lod = |fid: u64, ring: u16, c: &[Coord]| -> Arc<Vec<Coord>> {
+        match &opts.lod {
+            Some(scene) => scene.lod.get(fid, ring, bucket, c),
+            None => Arc::new(c.to_vec()),
+        }
+    };
+    let vb = vp.bounds();
+    let visible = |fid: u64, c: &[Coord]| -> bool {
+        match opts.lod.as_ref().and_then(|s| s.bbox.get(&fid)) {
+            Some(b) => b[2] >= vb[0] && b[0] <= vb[2] && b[3] >= vb[1] && b[1] <= vb[3],
+            None => bbox_visible(vp, c),
+        }
+    };
 
     // Pass 1: polygons (fills then outlines), pass 2: lines, pass 3: points. Selection drawn first as a halo.
     if let Some((lid, fid)) = opts.selected {
@@ -129,12 +208,13 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
     for l in layers.iter().filter(|l| l.visible) {
         for f in l.features.iter().filter(|f| f.visible) {
             if let Geometry::Polygon(rings) = &f.geometry {
-                if !rings.first().map(|r| bbox_visible(vp, r)).unwrap_or(false) {
+                if !rings.first().map(|r| visible(f.id, r)).unwrap_or(false) {
                     continue;
                 }
                 let mut pb = PathBuilder::new();
-                for ring in rings {
-                    let pts = project(vp, ring, opts.scale);
+                for (ri, ring) in rings.iter().enumerate() {
+                    let ring = lod(f.id, ri as u16, ring);
+                    let pts = project(vp, &ring, opts.scale);
                     if pts.len() < 3 {
                         continue;
                     }
@@ -158,10 +238,11 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
     for l in layers.iter().filter(|l| l.visible) {
         for f in l.features.iter().filter(|f| f.visible) {
             if let Geometry::Line(c) = &f.geometry {
-                if !bbox_visible(vp, c) {
+                if !visible(f.id, c) {
                     continue;
                 }
-                if let Some(path) = path_of(&project(vp, c, opts.scale), false) {
+                let c = lod(f.id, 0, c);
+                if let Some(path) = path_of(&project(vp, &c, opts.scale), false) {
                     paint.set_color(hex_color(&f.style.stroke, 1.0));
                     pm.stroke_path(&path, &paint, &stroke(f.style.width * opts.scale), id, None);
                 }
@@ -175,11 +256,12 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
                 if x < -10.0 || y < -10.0 || x > width as f64 + 10.0 || y > height as f64 + 10.0 {
                     continue;
                 }
-                if let Some(p) = PathBuilder::from_circle(x as f32, y as f32, 4.0 * opts.scale) {
+                let r = if bucket >= 12 { 3.5 } else { 2.5 } * opts.scale;
+                if let Some(p) = PathBuilder::from_circle(x as f32, y as f32, r) {
                     paint.set_color(hex_color(&f.style.stroke, 1.0));
                     pm.fill_path(&p, &paint, FillRule::Winding, id, None);
                     paint.set_color(Color::WHITE);
-                    pm.stroke_path(&p, &paint, &stroke(1.2 * opts.scale), id, None);
+                    pm.stroke_path(&p, &paint, &stroke(1.0 * opts.scale), id, None);
                 }
             }
         }
@@ -210,6 +292,50 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
         }
     }
     pm
+}
+
+/// Render using all cores: the canvas is cut into horizontal bands, each rendered by a thread with
+/// a viewport shifted so the band starts at y = 0, then stitched. Band edges are exact because
+/// every band sees the full geometry; only features whose bounds touch the band are drawn.
+pub fn render_parallel(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &RenderOptions) -> Pixmap {
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 16);
+    let bands = (threads * 2).min((height / 48).max(1) as usize);
+    if bands <= 1 || height < 96 {
+        return render(layers, vp, width, height, opts);
+    }
+    let band_h = height.div_ceil(bands as u32);
+    let (cx, cy) = vp.to_screen(vp.center); // == (w/2, h/2)
+    let results: Vec<(u32, Pixmap)> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..bands)
+            .map(|i| {
+                let y0 = i as u32 * band_h;
+                let h = band_h.min(height.saturating_sub(y0));
+                s.spawn(move || {
+                    let mut v = *vp;
+                    v.height = h as f64;
+                    // Shift the center so that screen row y0 of the full frame lands on row 0 here.
+                    // The old center sits at row cy in the full frame, so at cy - y0 in this band.
+                    let want_y = cy - y0 as f64;
+                    let (_, now_y) = v.to_screen(vp.center);
+                    v.pan_px(0.0, want_y - now_y);
+                    let _ = cx;
+                    (y0, render(layers, &v, width, h.max(1), opts))
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("render band")).collect()
+    });
+    let mut out = Pixmap::new(width.max(1), height.max(1)).expect("pixmap");
+    let row = width as usize * 4;
+    let data = out.data_mut();
+    for (y0, pm) in results {
+        let src = pm.data();
+        let h = pm.height() as usize;
+        let dst0 = y0 as usize * row;
+        let n = (h * row).min(data.len().saturating_sub(dst0));
+        data[dst0..dst0 + n].copy_from_slice(&src[..n]);
+    }
+    out
 }
 
 /// Distance in pixels from a screen point to the nearest part of a feature, if within `max_px`.
@@ -259,6 +385,26 @@ pub fn hit_distance(vp: &Viewport, g: &Geometry, sx: f64, sy: f64, max_px: f64) 
 mod tests {
     use super::*;
     use crate::model::*;
+
+    #[test]
+    fn parallel_matches_single_thread() {
+        let mut features = Vec::new();
+        for i in 0..40u64 {
+            let t = i as f64 * 0.05;
+            features.push(Feature { id: i + 1, name: "r".into(), folder: "".into(), class: RouteClass::Metro, geometry: Geometry::Line(vec![[-97.0 + t, 32.0], [-96.5 + t, 33.0 - t], [-96.0, 32.5 + t]]), style: Style::default(), visible: true });
+        }
+        features.push(Feature { id: 99, name: "p".into(), folder: "".into(), class: RouteClass::Footprint, geometry: Geometry::Polygon(vec![vec![[-97.5, 31.5], [-95.5, 31.5], [-95.5, 33.5], [-97.5, 31.5]]]), style: Style::default(), visible: true });
+        let l = Layer { id: 1, name: "l".into(), source: "".into(), visible: true, features };
+        let mut vp = Viewport { width: 300.0, height: 400.0, ..Default::default() };
+        vp.fit_bounds([-97.5, 31.5, -95.5, 33.5], 10.0);
+        let opts = RenderOptions { selected: Some((1, 3)), lod: Some(Scene::new(vec![l.clone()])), ..Default::default() };
+        let a = render(&[&l], &vp, 300, 400, &opts);
+        let b = render_parallel(&[&l], &vp, 300, 400, &opts);
+        let big = a.data().iter().zip(b.data()).filter(|(x, y)| (**x as i32 - **y as i32).abs() > 48).count();
+        let small = a.data().iter().zip(b.data()).filter(|(x, y)| (**x as i32 - **y as i32).abs() > 2).count();
+        // Only anti-aliasing noise is allowed: no pixel may be strongly different.
+        assert!(big <= 8 && small < 2000, "{big} strong / {small} weak byte differences");
+    }
 
     #[test]
     fn renders_without_panic_and_hits() {

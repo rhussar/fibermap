@@ -40,7 +40,7 @@ pub fn danger_button(ui: &mut Ui, label: &str, tooltip: &str) -> Response {
 
 /// Small borderless button for icons like ⌖ or ×.
 pub fn icon_button(ui: &mut Ui, icon: &str, tooltip: &str) -> Response {
-    let b = egui::Button::new(RichText::new(icon).size(if icon.chars().count() > 1 { 12.0 } else { 15.0 }).color(MUTED)).frame(false).min_size(Vec2::new(24.0, 24.0));
+    let b = egui::Button::new(RichText::new(icon).size(if icon.chars().count() > 1 { 12.5 } else { 16.0 }).color(TEXT)).frame(false).min_size(Vec2::new(26.0, 26.0));
     tip(ui.add(b), tooltip)
 }
 
@@ -107,6 +107,20 @@ pub fn slider(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>
 pub fn text_input(ui: &mut Ui, value: &mut String, hint: &str, tooltip: &str) -> Response {
     let w = ui.available_width();
     tip(ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(w)), tooltip)
+}
+
+pub fn text_area(ui: &mut Ui, value: &mut String, hint: &str, rows: usize, tooltip: &str) -> Response {
+    let w = ui.available_width();
+    tip(ui.add(egui::TextEdit::multiline(value).hint_text(hint).desired_width(w).desired_rows(rows)), tooltip)
+}
+
+/// Compact label + value pair on one line (status bars, card meta).
+pub fn stat(ui: &mut Ui, value: &str, label: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(RichText::new(value).monospace());
+        ui.label(RichText::new(label).color(MUTED));
+    });
 }
 
 /// Segmented control (used for tabs and small enums).
@@ -229,7 +243,7 @@ pub fn help(ui: &mut Ui, text: &str) {
 pub fn toast(ctx: &egui::Context, anchor: egui::Rect, kind: NoticeKind, text: &str) {
     let (fill, fg) = match kind {
         NoticeKind::Ok => (Color32::from_rgb(0x11, 0x18, 0x27), Color32::WHITE),
-        NoticeKind::Warn => (WARN, Color32::WHITE),
+        NoticeKind::Warn => (Color32::from_rgb(0xb4, 0x53, 0x09), Color32::WHITE),
         NoticeKind::Err => (DANGER, Color32::WHITE),
     };
     egui::Area::new(egui::Id::unique("toast"))

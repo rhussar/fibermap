@@ -27,7 +27,7 @@ fn fixture_end_to_end() {
     assert_eq!(cr.merged_segments, 27, "{cr:?}"); // 3 backbones × 9 joins
     assert!(features.iter().filter(|f| f.name.starts_with("Backbone")).count() == 3);
     // Merging and dedupe preserve length except for the removed duplicate rings.
-    let dup_miles: f64 = m0.miles_by_folder["Sample Fiber Co/Metro"] / 2.0;
+    let dup_miles: f64 = m0.miles_by_folder["Metro"] / 2.0;
     assert!((m0.total_miles - dup_miles - m1.total_miles).abs() < 0.01, "{} vs {}", m0.total_miles, m1.total_miles);
     assert_eq!(features.iter().filter(|f| f.class == RouteClass::LongHaul).count(), 3);
     assert_eq!(features.iter().filter(|f| f.class == RouteClass::Metro).count(), 6);

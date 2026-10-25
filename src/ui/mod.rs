@@ -32,7 +32,7 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
 }
 
 fn handle_shortcuts(app: &mut FiberMapApp, ctx: &egui::Context) {
-    let (open, save, save_as, import, esc, del) = ctx.input_mut(|i| {
+    let (open, save, save_as, import, esc, del, undo, redo) = ctx.input_mut(|i| {
         let m = egui::Modifiers::COMMAND;
         (
             i.consume_shortcut(&egui::KeyboardShortcut::new(m, egui::Key::O)),
@@ -41,8 +41,17 @@ fn handle_shortcuts(app: &mut FiberMapApp, ctx: &egui::Context) {
             i.consume_shortcut(&egui::KeyboardShortcut::new(m, egui::Key::I)),
             i.key_pressed(egui::Key::Escape),
             i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+            i.consume_shortcut(&egui::KeyboardShortcut::new(m, egui::Key::Z)),
+            i.consume_shortcut(&egui::KeyboardShortcut::new(m | egui::Modifiers::SHIFT, egui::Key::Z)) || i.consume_shortcut(&egui::KeyboardShortcut::new(m, egui::Key::Y)),
         )
     });
+    if !ctx.egui_wants_keyboard_input() {
+        if redo {
+            app.redo();
+        } else if undo {
+            app.undo();
+        }
+    }
     if open {
         dialogs::open_project(app, ctx);
     }
@@ -86,6 +95,11 @@ fn confirm_dialog(app: &mut FiberMapApp, ctx: &egui::Context) {
         Confirm::NewProject => ("New project".into(), "Unsaved changes will be lost.".into(), "Start new"),
         Confirm::OpenProject => ("Open project".into(), "Unsaved changes will be lost.".into(), "Open"),
         Confirm::DeleteSameName(_, name, n) => ("Delete features".into(), format!("Delete {n} features named \"{name}\"?"), "Delete"),
+        Confirm::DeleteFolder(lid, folder) => {
+            let n = app.project.layer(*lid).map(|l| l.features.iter().filter(|f| &f.folder == folder).count()).unwrap_or(0);
+            let short = folder.rsplit('/').next().unwrap_or(folder);
+            ("Delete folder".into(), format!("Delete all {n} features in \"{short}\"? You can undo this."), "Delete")
+        }
     };
     let mut decision: Option<bool> = None;
     egui::Window::new(&title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
@@ -110,6 +124,7 @@ fn confirm_dialog(app: &mut FiberMapApp, ctx: &egui::Context) {
                 dialogs::open_project(app, ctx);
             }
             Confirm::DeleteSameName(lid, name, _) => app.delete_same_name(lid, &name),
+            Confirm::DeleteFolder(lid, folder) => app.folder_delete(lid, &folder),
         },
         Some(false) => {}
         None => app.confirm = Some(confirm),

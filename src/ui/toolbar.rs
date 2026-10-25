@@ -24,6 +24,15 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
                 dialogs::save_project(app, ctx, true);
             }
             ui.add_space(8.0);
+            let undo_tip = app.undo.last().map(|(l, _)| format!("Undo {l}  (⌘Z)")).unwrap_or_else(|| "Nothing to undo".into());
+            if ui.add_enabled(!app.undo.is_empty(), egui::Button::new("Undo").min_size(egui::vec2(0.0, 30.0))).on_hover_text(undo_tip).clicked() {
+                app.undo();
+            }
+            let redo_tip = app.redo.last().map(|(l, _)| format!("Redo {l}  (⇧⌘Z)")).unwrap_or_else(|| "Nothing to redo".into());
+            if ui.add_enabled(!app.redo.is_empty(), egui::Button::new("Redo").min_size(egui::vec2(0.0, 30.0))).on_hover_text(redo_tip).clicked() {
+                app.redo();
+            }
+            ui.add_space(8.0);
             if primary_button(ui, "Import KMZ", "Add provider KML/KMZ files as layers  (⌘I)").clicked() {
                 dialogs::import(app, ctx);
             }
@@ -35,13 +44,13 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
                     ui.add_space(8.0);
                 }
                 let mut name = app.project.name.clone();
-                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(200.0).font(egui::TextStyle::Body).hint_text("Project name"));
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(220.0).font(egui::TextStyle::Body).hint_text("Deal name"));
                 if r.changed() {
                     app.project.name = name;
                     app.export.title = app.project.name.clone();
                     app.dirty = true;
                 }
-                r.on_hover_text("Project name. Used as the map title and file name.");
+                r.on_hover_text("Deal name. Printed as the map title and used for file names.");
                 if app.dirty {
                     ui.label(RichText::new("•").size(22.0).color(theme::ACCENT)).on_hover_text("Unsaved changes");
                 }

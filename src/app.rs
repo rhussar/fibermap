@@ -22,6 +22,7 @@ pub enum Tool {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InspectorTab {
     Clean,
+    Market,
     Style,
     Export,
 }
@@ -45,7 +46,7 @@ pub const CLASSES: [ClassSpec; 6] = [
     ClassSpec { id: RouteClass::Lateral, label: "Lateral", color: "#059669", width: 1.5 },
     ClassSpec { id: RouteClass::Planned, label: "Planned", color: "#9333ea", width: 2.0 },
     ClassSpec { id: RouteClass::Footprint, label: "Footprint", color: "#f59e0b", width: 1.5 },
-    ClassSpec { id: RouteClass::Unclassified, label: "Unclassified", color: "#6b7280", width: 1.5 },
+    ClassSpec { id: RouteClass::Unclassified, label: "Other", color: "#6b7280", width: 1.5 },
 ];
 
 pub fn class_spec(c: RouteClass) -> &'static ClassSpec {
@@ -96,19 +97,28 @@ pub struct FiberMapApp {
     pub basemap_settings: basemap::Settings,
     /// Set while basemap packs load on a worker thread.
     pub basemap_loading: Option<Receiver<Basemap>>,
+    /// Immutable copy of the layers for the render thread, rebuilt when `scene_stale`.
+    pub scene: Arc<crate::render::Scene>,
+    pub scene_stale: bool,
+    pub undo: Vec<(String, Project)>,
+    pub redo: Vec<(String, Project)>,
+    pub folders_open: bool,
 }
+
+pub const UNDO_DEPTH: usize = 30;
 
 pub enum Confirm {
     RemoveLayer(u64),
     NewProject,
     OpenProject,
     DeleteSameName(u64, String, usize),
+    DeleteFolder(u64, String),
 }
 
 impl Default for FiberMapApp {
     fn default() -> Self {
         FiberMapApp {
-            project: Project { name: "Untitled deal".into(), ..Default::default() },
+            project: Project::default(),
             path: None,
             dirty: false,
             active_layer: None,
@@ -124,7 +134,7 @@ impl Default for FiberMapApp {
             last_cleanup: None,
             last_import: Vec::new(),
             export: ExportSettings {
-                title: "Untitled deal".into(),
+                title: String::new(),
                 subtitle: String::new(),
                 source: "Source: company KMZ files. Prepared with FiberMap.".into(),
                 page: Page::Slide,
@@ -142,6 +152,11 @@ impl Default for FiberMapApp {
             basemap: Arc::new(Basemap::empty()),
             basemap_settings: basemap::Settings::default(),
             basemap_loading: None,
+            scene: crate::render::Scene::new(Vec::new()),
+            scene_stale: true,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            folders_open: true,
         }
     }
 }
@@ -166,10 +181,51 @@ impl FiberMapApp {
         self.notice = Some(Notice { kind, text: text.into(), at: Instant::now() });
     }
 
+    /// Snapshot the project so the next edit can be undone. Call before every destructive action.
+    pub fn checkpoint(&mut self, label: impl Into<String>) {
+        self.undo.push((label.into(), self.project.clone()));
+        if self.undo.len() > UNDO_DEPTH {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    pub fn undo(&mut self) {
+        if let Some((label, p)) = self.undo.pop() {
+            self.redo.push((label.clone(), std::mem::replace(&mut self.project, p)));
+            self.changed();
+            self.notify(NoticeKind::Ok, format!("Undid: {label}"));
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if let Some((label, p)) = self.redo.pop() {
+            self.undo.push((label.clone(), std::mem::replace(&mut self.project, p)));
+            self.changed();
+            self.notify(NoticeKind::Ok, format!("Redid: {label}"));
+        }
+    }
+
+    /// Visibility or style changed but geometry did not: re-render without recomputing metrics.
+    pub fn view_changed(&mut self) {
+        self.dirty = true;
+        self.map_dirty = true;
+        self.scene_stale = true;
+    }
+
+    /// Rebuild the render snapshot if needed (cheap: one clone of the layers).
+    pub fn refresh_scene(&mut self) {
+        if self.scene_stale {
+            self.scene = crate::render::Scene::new(self.project.layers.clone());
+            self.scene_stale = false;
+        }
+    }
+
     /// Call after any edit to features: refreshes metrics and the map.
     pub fn changed(&mut self) {
         self.dirty = true;
         self.map_dirty = true;
+        self.scene_stale = true;
         self.metrics.clear();
         for l in &self.project.layers {
             self.metrics.insert(l.id, geom::metrics(&l.features));
@@ -227,19 +283,91 @@ impl FiberMapApp {
         v
     }
 
+    /// Legend that matches what is drawn. One visible layer: one row per route class, using the
+    /// most common stroke color of that class. Several visible layers (competitive maps): one row
+    /// per layer in its dominant color.
     pub fn legend(&self) -> Vec<LegendEntry> {
-        self.used_classes()
-            .into_iter()
-            .map(|c| {
-                let s = class_spec(c);
-                LegendEntry { label: s.label.into(), color: s.color.into(), width: s.width, is_fill: c == RouteClass::Footprint }
-            })
-            .collect()
+        fn dominant<'a>(fs: impl Iterator<Item = &'a crate::model::Feature>) -> Option<(String, f32, bool)> {
+            let mut counts: HashMap<(String, bool), (usize, f32)> = HashMap::new();
+            for f in fs {
+                let fill = matches!(f.geometry, Geometry::Polygon(_));
+                let e = counts.entry((f.style.stroke.clone(), fill)).or_insert((0, f.style.width));
+                e.0 += 1;
+            }
+            counts.into_iter().max_by_key(|(_, (n, _))| *n).map(|((c, fill), (_, w))| (c, w, fill))
+        }
+        let visible: Vec<&Layer> = self.project.layers.iter().filter(|l| l.visible && !l.features.is_empty()).collect();
+        if visible.len() > 1 {
+            return visible
+                .iter()
+                .filter_map(|l| dominant(l.features.iter().filter(|f| f.visible)).map(|(color, width, is_fill)| LegendEntry { label: l.name.clone(), color, width, is_fill }))
+                .collect();
+        }
+        let mut out = Vec::new();
+        for c in self.used_classes() {
+            if let Some((color, width, is_fill)) = dominant(visible.iter().flat_map(|l| l.features.iter()).filter(|f| f.visible && f.class == c)) {
+                out.push(LegendEntry { label: class_spec(c).label.into(), color, width, is_fill: is_fill || c == RouteClass::Footprint });
+            }
+        }
+        out
+    }
+
+    /// Folders inside a layer with feature counts, in first-seen order.
+    pub fn folders(&self, layer_id: u64) -> Vec<(String, usize, usize, bool)> {
+        let Some(l) = self.project.layer(layer_id) else { return Vec::new() };
+        let mut order: Vec<String> = Vec::new();
+        let mut info: HashMap<String, (usize, usize, bool)> = HashMap::new(); // (count, visible count, any_line)
+        for f in &l.features {
+            if !info.contains_key(&f.folder) {
+                order.push(f.folder.clone());
+            }
+            let e = info.entry(f.folder.clone()).or_default();
+            e.0 += 1;
+            if f.visible {
+                e.1 += 1;
+            }
+        }
+        order.into_iter().map(|k| { let (n, v, _) = info[&k]; (k, n, v, v > 0) }).collect()
+    }
+
+    pub fn folder_set_visible(&mut self, layer_id: u64, folder: &str, visible: bool) {
+        if let Some(l) = self.project.layer_mut(layer_id) {
+            for f in l.features.iter_mut().filter(|f| f.folder == folder) {
+                f.visible = visible;
+            }
+        }
+        self.view_changed();
+    }
+
+    pub fn folder_set_class(&mut self, layer_id: u64, folder: &str, class: RouteClass) {
+        self.checkpoint(format!("set folder '{folder}' to {}", class_spec(class).label));
+        let mut n = 0;
+        if let Some(l) = self.project.layer_mut(layer_id) {
+            for f in l.features.iter_mut().filter(|f| f.folder == folder) {
+                f.class = class;
+                n += 1;
+            }
+        }
+        self.project.log(format!("folder '{folder}' → {} ({n} features)", class.as_str()));
+        self.changed();
+    }
+
+    pub fn folder_delete(&mut self, layer_id: u64, folder: &str) {
+        self.checkpoint(format!("delete folder '{folder}'"));
+        let mut n = 0;
+        if let Some(l) = self.project.layer_mut(layer_id) {
+            let before = l.features.len();
+            l.features.retain(|f| f.folder != folder);
+            n = before - l.features.len();
+        }
+        self.project.log(format!("deleted folder '{folder}' ({n} features)"));
+        self.changed();
+        self.notify(NoticeKind::Ok, format!("Deleted {n} features"));
     }
 
     pub fn pdf_layout(&self) -> PdfLayout {
         PdfLayout {
-            title: self.export.title.clone(),
+            title: if self.export.title.trim().is_empty() { "Fiber network".into() } else { self.export.title.clone() },
             subtitle: self.export.subtitle.clone(),
             source_note: self.export.source.clone(),
             page: match self.export.page {
@@ -268,22 +396,18 @@ impl FiberMapApp {
         self.tasks.import(ctx.clone(), paths);
     }
 
-    pub fn run_cleanup(&mut self) {
+    pub fn run_cleanup(&mut self, ctx: &egui::Context) {
         let Some(id) = self.active_layer else { return };
-        let opts = self.cleanup.clone();
-        if let Some(l) = self.project.layer_mut(id) {
-            let rep = geom::cleanup(&mut l.features, &opts);
-            let name = l.name.clone();
-            self.project.log(format!("cleanup '{name}': {} → {} features, {} merged, {} duplicates removed", rep.before, rep.after, rep.merged_segments, rep.removed_duplicates));
-            let msg = format!("Cleanup done: {} features (was {})", rep.after, rep.before);
-            self.last_cleanup = Some(rep);
-            self.changed();
-            self.notify(NoticeKind::Ok, msg);
+        if self.tasks.busy.is_some() {
+            return;
         }
+        let Some(features) = self.project.layer(id).map(|l| l.features.clone()) else { return };
+        self.tasks.cleanup(ctx.clone(), id, features, self.cleanup.clone());
     }
 
     pub fn auto_classify(&mut self) {
         let Some(id) = self.active_layer else { return };
+        self.checkpoint("auto-classify");
         let mut n = 0;
         if let Some(l) = self.project.layer_mut(id) {
             for f in l.features.iter_mut() {
@@ -306,6 +430,7 @@ impl FiberMapApp {
             return;
         }
         let cls = self.rule_class;
+        self.checkpoint(format!("rule '{needle}'"));
         let mut n = 0;
         if let Some(l) = self.project.layer_mut(id) {
             for f in l.features.iter_mut() {
@@ -323,6 +448,7 @@ impl FiberMapApp {
 
     pub fn apply_palette(&mut self) {
         let Some(id) = self.active_layer else { return };
+        self.checkpoint("apply palette");
         if let Some(l) = self.project.layer_mut(id) {
             for f in l.features.iter_mut() {
                 let s = class_spec(f.class);
@@ -360,6 +486,7 @@ impl FiberMapApp {
             self.notify(NoticeKind::Err, "Not enough vertices to build a footprint");
             return;
         };
+        self.checkpoint("build footprint");
         let lid = self.project.alloc_id();
         let fid = self.project.alloc_id();
         let color = self.footprint_color.clone();
@@ -394,6 +521,7 @@ impl FiberMapApp {
             return;
         }
         let Some(id) = self.active_layer else { return };
+        self.checkpoint("clip to market");
         let mut closed = ring.clone();
         closed.push(ring[0]);
         let removed = self.project.layer_mut(id).map(|l| geom::clip_to_polygon(&mut l.features, &[closed])).unwrap_or(0);
@@ -404,6 +532,7 @@ impl FiberMapApp {
 
     pub fn delete_selected(&mut self) {
         let Some((lid, fid)) = self.selected else { return };
+        self.checkpoint("delete feature");
         if let Some(l) = self.project.layer_mut(lid) {
             l.features.retain(|f| f.id != fid);
         }
@@ -413,6 +542,7 @@ impl FiberMapApp {
     }
 
     pub fn delete_same_name(&mut self, lid: u64, name: &str) {
+        self.checkpoint(format!("delete '{name}'"));
         let mut n = 0;
         if let Some(l) = self.project.layer_mut(lid) {
             let before = l.features.len();
@@ -427,6 +557,7 @@ impl FiberMapApp {
 
     pub fn set_selected_class(&mut self, cls: RouteClass) {
         let Some((lid, fid)) = self.selected else { return };
+        self.checkpoint("change class");
         if let Some(f) = self.project.layer_mut(lid).and_then(|l| l.features.iter_mut().find(|f| f.id == fid)) {
             f.class = cls;
         }
@@ -439,6 +570,7 @@ impl FiberMapApp {
         if name.is_empty() {
             return;
         }
+        self.checkpoint("rename feature");
         if let Some(f) = self.project.layer_mut(lid).and_then(|l| l.features.iter_mut().find(|f| f.id == fid)) {
             f.name = name;
         }
@@ -447,19 +579,23 @@ impl FiberMapApp {
     }
 
     pub fn remove_layer(&mut self, id: u64) {
+        let name = self.project.layer(id).map(|l| l.name.clone()).unwrap_or_default();
+        self.checkpoint(format!("remove layer '{name}'"));
         self.project.layers.retain(|l| l.id != id);
         self.project.log(format!("removed layer {id}"));
         self.changed();
     }
 
     pub fn new_project(&mut self) {
-        self.project = Project { name: "Untitled deal".into(), ..Default::default() };
+        self.project = Project::default();
         self.project.log("project created");
         self.path = None;
         self.active_layer = None;
         self.selected = None;
         self.last_cleanup = None;
         self.last_import.clear();
+        self.undo.clear();
+        self.redo.clear();
         self.export.title = self.project.name.clone();
         self.changed();
         self.dirty = false;
@@ -502,9 +638,13 @@ impl FiberMapApp {
                 TaskResult::Imported(results) => {
                     let mut total = 0;
                     let mut links = 0;
+                    let mut hrefs = 0;
                     let mut errors = Vec::new();
                     let mut new_ids = Vec::new();
                     self.last_import.clear();
+                    if results.iter().any(|r| r.is_ok()) {
+                        self.checkpoint("import");
+                    }
                     for res in results {
                         match res {
                             Ok((name, mut features, report)) => {
@@ -513,7 +653,8 @@ impl FiberMapApp {
                                     f.id = self.project.alloc_id();
                                 }
                                 total += features.len();
-                                links += report.network_links_ignored.len() + report.remote_hrefs_ignored.len();
+                                links += report.network_links_ignored.len();
+                                hrefs += report.remote_hrefs_ignored.len();
                                 let stem = name.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or_else(|| name.clone());
                                 self.project.log(format!("imported {name} ({} features, {} dropped)", features.len(), report.dropped));
                                 self.project.layers.push(Layer { id: lid, name: stem, source: name.clone(), visible: true, features });
@@ -531,8 +672,15 @@ impl FiberMapApp {
                     }
                     if !errors.is_empty() {
                         self.notify(NoticeKind::Err, format!("Import failed: {}", errors.join("; ")));
-                    } else if links > 0 {
-                        self.notify(NoticeKind::Warn, format!("Imported {total} features. {links} network link{} ignored", if links == 1 { "" } else { "s" }));
+                    } else if links + hrefs > 0 {
+                        let mut parts = Vec::new();
+                        if links > 0 {
+                            parts.push(format!("{links} network link{}", if links == 1 { "" } else { "s" }));
+                        }
+                        if hrefs > 0 {
+                            parts.push(format!("{hrefs} remote reference{}", if hrefs == 1 { "" } else { "s" }));
+                        }
+                        self.notify(NoticeKind::Ok, format!("Imported {total} features · {} blocked", parts.join(" and ")));
                     } else {
                         self.notify(NoticeKind::Ok, format!("Imported {total} features"));
                     }
@@ -551,6 +699,8 @@ impl FiberMapApp {
                     self.selected = None;
                     self.last_cleanup = None;
                     self.last_import.clear();
+                    self.undo.clear();
+                    self.redo.clear();
                     self.export.title = self.project.name.clone();
                     self.changed();
                     self.dirty = false;
@@ -563,6 +713,18 @@ impl FiberMapApp {
                     self.notify(NoticeKind::Ok, format!("{kind} exported: {name}"));
                 }
                 TaskResult::Exported(Err(e)) => self.notify(NoticeKind::Err, format!("Export failed: {e}")),
+                TaskResult::Cleaned { layer_id, features, report } => {
+                    if self.project.layer(layer_id).is_some() {
+                        self.checkpoint("cleanup");
+                        let l = self.project.layer_mut(layer_id).unwrap();
+                        l.features = features;
+                        let name = l.name.clone();
+                        self.project.log(format!("cleanup '{name}': {} → {} features, {} merged, {} duplicates removed", report.before, report.after, report.merged_segments, report.removed_duplicates));
+                        self.notify(NoticeKind::Ok, format!("Cleanup done: {} features (was {})", report.after, report.before));
+                        self.last_cleanup = Some(report);
+                        self.changed();
+                    }
+                }
             }
         }
     }

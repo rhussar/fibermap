@@ -78,6 +78,7 @@ struct State {
     in_network_link: bool,
     report: ImportReport,
     pending: Vec<(Placemark, String)>, // (placemark, folder path)
+    vertices: usize,
 }
 
 impl State {
@@ -126,6 +127,11 @@ fn is_remote(href: &str) -> bool {
     h.starts_with("http://") || h.starts_with("https://") || h.starts_with("ftp://") || h.starts_with("//")
 }
 
+/// Hard caps so a hostile file cannot exhaust memory: parsing stops with `Rejected`.
+pub const MAX_FEATURES: usize = 2_000_000;
+pub const MAX_VERTICES: usize = 60_000_000;
+pub const MAX_DEPTH: usize = 512;
+
 pub fn parse_kml(bytes: &[u8]) -> Result<(Vec<Feature>, ImportReport)> {
     let mut reader = Reader::from_reader(bytes);
     reader.config_mut().trim_text(true);
@@ -141,6 +147,9 @@ pub fn parse_kml(bytes: &[u8]) -> Result<(Vec<Feature>, ImportReport)> {
             }
             Event::Start(e) => {
                 let name = local(e.name().as_ref());
+                if st.stack.len() >= MAX_DEPTH {
+                    return Err(FmError::Rejected(format!("XML nested deeper than {MAX_DEPTH} levels")));
+                }
                 st.stack.push(name.clone());
                 match name.as_str() {
                     "Folder" | "Document" => st.folders.push(String::new()),
@@ -181,7 +190,14 @@ pub fn parse_kml(bytes: &[u8]) -> Result<(Vec<Feature>, ImportReport)> {
                     "Placemark" => {
                         if let Some(p) = st.placemark.take() {
                             let folder = st.folders.iter().filter(|f| !f.is_empty()).cloned().collect::<Vec<_>>().join("/");
+                            st.vertices += p.geoms.iter().map(|g| crate::model_iter::coords(g).count()).sum::<usize>() + p.rings.iter().map(|r| r.len()).sum::<usize>();
                             st.pending.push((p, folder));
+                            if st.pending.len() > MAX_FEATURES {
+                                return Err(FmError::Rejected(format!("more than {MAX_FEATURES} placemarks")));
+                            }
+                            if st.vertices > MAX_VERTICES {
+                                return Err(FmError::Rejected(format!("more than {MAX_VERTICES} vertices")));
+                            }
                         }
                     }
                     "Style" => {
@@ -295,7 +311,8 @@ fn handle_text(st: &mut State, text: &str) {
                 if let Some(p) = st.placemark.as_mut() {
                     p.name = text.trim().to_string();
                 }
-            } else if (parent == "Folder" || parent == "Document") && st.placemark.is_none() {
+            } else if parent == "Folder" && st.placemark.is_none() {
+                // Document names are the file's own title (often an export file name); they are not folders.
                 if let Some(f) = st.folders.last_mut() {
                     *f = text.trim().to_string();
                 }
@@ -435,7 +452,7 @@ mod tests {
         assert_eq!(f.len(), 6, "{:?}", f.iter().map(|x| &x.name).collect::<Vec<_>>());
         let a = &f[0];
         assert_eq!(a.name, "Route A");
-        assert_eq!(a.folder, "Provider X/Long Haul");
+        assert_eq!(a.folder, "Long Haul");
         assert_eq!(a.class, RouteClass::LongHaul);
         assert_eq!(a.style.stroke, "#ff0000");
         assert_eq!(a.style.width, 3.0);
