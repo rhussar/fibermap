@@ -80,7 +80,6 @@
             <ComponentRef Id='StartMenuShortcut'/>
         </Feature>
 
-        <Property Id='ARPNOMODIFY' Value='1'/>
         <SetProperty Id='ARPINSTALLLOCATION' Value='[APPLICATIONFOLDER]' After='CostFinalize'/>
 
         <UI>
