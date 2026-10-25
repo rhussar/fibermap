@@ -1,6 +1,6 @@
 [package]
 name = "fibermap"
-version = "0.2.0"
+version = "0.2.1"
 description = "FiberMap: offline fiber-provider mapping for CIMs"
 authors = ["FiberMap"]
 license-file = "LICENSE"
