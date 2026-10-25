@@ -49,12 +49,10 @@ pub struct Tasks {
     /// Duration and pixel count of the last finished map render.
     pub last_render: Duration,
     pub last_render_px: u64,
-    render_job: Option<u64>,
     scene_tx: Sender<(u64, Arc<render::Scene>)>,
     scene_rx: Receiver<(u64, Arc<render::Scene>)>,
     pub scene_building: Option<u64>,
     pub scene_generation: u64,
-    scene_job: Option<u64>,
 }
 
 impl Default for Tasks {
@@ -74,12 +72,10 @@ impl Default for Tasks {
             render_generation: 0,
             last_render: Duration::ZERO,
             last_render_px: 0,
-            render_job: None,
             scene_tx,
             scene_rx,
             scene_building: None,
             scene_generation: 0,
-            scene_job: None,
         }
     }
 }
@@ -101,7 +97,7 @@ impl Tasks {
 
     fn spawn(&mut self, label: &str, ctx: egui::Context, f: impl FnOnce(&Progress) -> TaskResult + Send + 'static) {
         self.busy = Some(label.to_string());
-        let (id, progress) = self.activity.start(label, false);
+        let (id, progress) = self.activity.start(label);
         self.running.push((id, label.to_string()));
         let tx = self.tx.clone();
         std::thread::spawn(move || {
@@ -118,11 +114,6 @@ impl Tasks {
         self.scene_generation += 1;
         let generation = self.scene_generation;
         self.scene_building = Some(generation);
-        // A newer snapshot supersedes one still being indexed.
-        if let Some(old) = self.scene_job.take() {
-            self.activity.finish(old);
-        }
-        self.scene_job = Some(self.activity.start("Indexing layers", true).0);
         let tx = self.scene_tx.clone();
         std::thread::spawn(move || {
             let scene = render::Scene::rebuild(layers, Some(&prev));
@@ -137,9 +128,6 @@ impl Tasks {
         for (generation, scene) in self.scene_rx.try_iter() {
             if Some(generation) == self.scene_building {
                 self.scene_building = None;
-                if let Some(j) = self.scene_job.take() {
-                    self.activity.finish(j);
-                }
                 out = Some(scene);
             }
         }
@@ -156,9 +144,6 @@ impl Tasks {
             self.render_in_flight = false;
             self.last_render = f.took;
             self.last_render_px = f.width as u64 * f.height as u64;
-            if let Some(j) = self.render_job.take() {
-                self.activity.finish(j);
-            }
         }
         last
     }
@@ -167,9 +152,6 @@ impl Tasks {
     pub fn render(&mut self, ctx: egui::Context, scene: Arc<render::Scene>, vp: Viewport, width: u32, height: u32, opts: RenderOptions) {
         self.render_in_flight = true;
         self.render_generation += 1;
-        if self.render_job.is_none() {
-            self.render_job = Some(self.activity.start("Drawing map", true).0);
-        }
         let generation = self.render_generation;
         let tx = self.frame_tx.clone();
         std::thread::spawn(move || {

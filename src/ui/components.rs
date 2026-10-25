@@ -591,16 +591,19 @@ pub enum ZoomCmd {
     Set(f64),
 }
 
-/// Excel-style zoom control for the status bar: Fit, −, slider, +, and the zoom as a percentage.
-pub fn zoom_bar(ui: &mut Ui, zoom: f64, range: std::ops::RangeInclusive<f64>, label: &str, can_fit: bool) -> Option<ZoomCmd> {
+/// Excel-style zoom control for the status bar: −, slider, +, then a bordered Fit button.
+pub fn zoom_bar(ui: &mut Ui, zoom: f64, range: std::ops::RangeInclusive<f64>, can_fit: bool) -> Option<ZoomCmd> {
     let mut cmd = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.spacing_mut().interact_size.y = 18.0;
         ui.spacing_mut().slider_width = 110.0;
-        // Right-to-left: the percentage sits at the end, as in Excel.
-        ui.add_sized(Vec2::new(52.0, 18.0), egui::Label::new(RichText::new(label).color(MUTED)))
-            .on_hover_text("Zoom, relative to the view that fits every layer (100%)");
+        // Laid out right to left, so Fit comes first here and ends up rightmost.
+        let fit = egui::Button::new(RichText::new("Fit").size(12.0)).stroke(Stroke::new(1.0, BORDER)).corner_radius(CornerRadius::same(4)).min_size(Vec2::new(32.0, 20.0));
+        if ui.add_enabled(can_fit, fit).on_hover_text("Fit every layer in the window").on_disabled_hover_text("Import a layer first").clicked() {
+            cmd = Some(ZoomCmd::Fit);
+        }
+        ui.add_space(4.0);
         if small_icon_button(ui, "+", "Zoom in  (scroll or pinch also works)").clicked() {
             cmd = Some(ZoomCmd::In);
         }
@@ -610,11 +613,6 @@ pub fn zoom_bar(ui: &mut Ui, zoom: f64, range: std::ops::RangeInclusive<f64>, la
         }
         if small_icon_button(ui, "−", "Zoom out").clicked() {
             cmd = Some(ZoomCmd::Out);
-        }
-        ui.add_space(4.0);
-        let fit = ui.add_enabled(can_fit, egui::Button::new(RichText::new("Fit").size(12.0)).frame(false).min_size(Vec2::new(28.0, 18.0)));
-        if fit.on_hover_text("Fit every layer in the window").clicked() {
-            cmd = Some(ZoomCmd::Fit);
         }
     });
     cmd

@@ -7,8 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Background work (map drawing, indexing) only shows once it has run this long, so quick renders never flicker.
-pub const SHOW_AFTER: Duration = Duration::from_millis(300);
 pub const LOG_LEN: usize = 100;
 
 /// Shared between a worker and the UI. `total == 0` means "no known size" (indeterminate bar).
@@ -60,8 +58,6 @@ pub struct Job {
     pub label: String,
     pub started: Instant,
     pub progress: Arc<Progress>,
-    /// Map drawing and indexing: shown late, never logged.
-    pub background: bool,
 }
 
 pub struct Entry {
@@ -94,10 +90,10 @@ pub struct Activity {
 }
 
 impl Activity {
-    pub fn start(&mut self, label: impl Into<String>, background: bool) -> (u64, Arc<Progress>) {
+    pub fn start(&mut self, label: impl Into<String>) -> (u64, Arc<Progress>) {
         self.next_id += 1;
         let progress = Progress::new();
-        self.jobs.push(Job { id: self.next_id, label: label.into(), started: Instant::now(), progress: progress.clone(), background });
+        self.jobs.push(Job { id: self.next_id, label: label.into(), started: Instant::now(), progress: progress.clone() });
         (self.next_id, progress)
     }
 
@@ -115,9 +111,9 @@ impl Activity {
         self.log.truncate(LOG_LEN);
     }
 
-    /// Jobs worth showing: all foreground jobs, background ones once they pass `SHOW_AFTER`.
+    /// Running jobs, oldest first. Map drawing and indexing are routine and never listed.
     pub fn visible_jobs(&self) -> impl Iterator<Item = &Job> {
-        self.jobs.iter().filter(|j| !j.background || j.started.elapsed() >= SHOW_AFTER)
+        self.jobs.iter()
     }
 
     pub fn is_active(&self) -> bool {
@@ -178,9 +174,9 @@ mod tests {
     #[test]
     fn jobs_start_finish_and_log() {
         let mut a = Activity::default();
-        let (id, p) = a.start("Importing…", false);
-        let (bg, _) = a.start("Drawing map", true);
-        assert_eq!(a.visible_jobs().count(), 1, "background job hidden until SHOW_AFTER");
+        let (id, p) = a.start("Importing…");
+        let (other, _) = a.start("Loading basemap");
+        assert_eq!(a.visible_jobs().count(), 2);
         p.part(1, 2, 0.5);
         assert!((p.fraction().unwrap() - 0.75).abs() < 1e-3);
         a.took = a.finish(id);
@@ -189,9 +185,9 @@ mod tests {
         assert!(a.took.is_none(), "duration is attached to one entry only");
         assert!(a.entries().next().unwrap().took.is_some());
         assert!(a.is_active());
-        a.finish(bg);
+        a.finish(other);
         assert!(!a.is_active());
-        assert_eq!(a.finish(bg), None);
+        assert_eq!(a.finish(other), None);
     }
 
     #[test]

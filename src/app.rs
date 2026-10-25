@@ -261,7 +261,7 @@ impl FiberMapApp {
         if let Some(old) = self.basemap_job.take() {
             self.tasks.activity.finish(old);
         }
-        let (job, progress) = self.tasks.activity.start("Loading basemap", false);
+        let (job, progress) = self.tasks.activity.start("Loading basemap");
         self.basemap_job = Some(job);
         std::thread::spawn(move || {
             let r = Basemap::discover_in_with(&dirs, &|name, i, n| {

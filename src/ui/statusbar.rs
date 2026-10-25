@@ -32,18 +32,11 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     });
 }
 
-/// Fit, −, slider, + and the zoom as a percentage of the fit-everything view.
+/// −, slider, + and Fit.
 fn zoom(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     let bounds = app.all_bounds();
-    let fit_zoom = bounds.map(|b| {
-        let mut v = app.viewport;
-        v.fit_bounds(b, 48.0);
-        v.zoom
-    });
-    let pct = 100.0 * 2f64.powf(app.viewport.zoom - fit_zoom.unwrap_or(app.viewport.zoom));
-    let label = if fit_zoom.is_some() { format!("{}%", group(pct.round() as usize)) } else { String::new() };
     let (cx, cy) = (app.viewport.width / 2.0, app.viewport.height / 2.0);
-    let delta = match zoom_bar(ui, app.viewport.zoom, ZOOM_RANGE, &label, bounds.is_some()) {
+    let delta = match zoom_bar(ui, app.viewport.zoom, ZOOM_RANGE, bounds.is_some()) {
         Some(ZoomCmd::In) => 1.0,
         Some(ZoomCmd::Out) => -1.0,
         Some(ZoomCmd::Set(z)) => z - app.viewport.zoom,
