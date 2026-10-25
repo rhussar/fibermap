@@ -405,7 +405,7 @@ impl Spatial {
         }
         if self.large.size() > 0 {
             let env = rstar::AABB::from_corners([r[0], r[1]], [r[2], r[3]]);
-            for it in self.large.locate_in_envelope_intersecting(&env) {
+            for it in self.large.locate_in_envelope_intersecting(env) {
                 f(it.pos as usize);
             }
         }

@@ -372,7 +372,7 @@ impl Basemap {
         let env = AABB::from_corners([a[0] as f32, a[1] as f32], [b[0] as f32, b[1] as f32]);
         let mut hits: Vec<&Feature> = self
             .index
-            .locate_in_envelope_intersecting(&env)
+            .locate_in_envelope_intersecting(env)
             .map(|it| &self.features[it.idx as usize])
             .filter(|f| f.kind != Kind::Place && f.minz <= lzi && lzi <= f.maxz && settings.shows(f.kind))
             .collect();
@@ -394,7 +394,7 @@ impl Basemap {
         let b = vp.bounds();
         let env = AABB::from_corners([b[0] as f32, b[1] as f32], [b[2] as f32, b[3] as f32]);
         let max_rank = (vp.zoom * 1.25 - 3.0).clamp(0.0, 10.0) as u8;
-        let mut cand: Vec<&Feature> = self.index.locate_in_envelope_intersecting(&env).map(|it| &self.features[it.idx as usize]).filter(|f| f.kind == Kind::Place && f.rank <= max_rank && f.name.is_some()).collect();
+        let mut cand: Vec<&Feature> = self.index.locate_in_envelope_intersecting(env).map(|it| &self.features[it.idx as usize]).filter(|f| f.kind == Kind::Place && f.rank <= max_rank && f.name.is_some()).collect();
         cand.sort_by_key(|f| f.rank);
         let mut placed: Vec<[f32; 4]> = Vec::new();
         let mut out = Vec::new();
