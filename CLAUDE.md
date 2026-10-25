@@ -54,6 +54,6 @@ draws a plain background and the basemap test skips. To rebuild them, see README
 1. Bump `version` in `Cargo.toml`, commit, push to `main`. CI tests on macOS and Windows.
 2. Tag it: `git tag v0.3.0 && git push origin v0.3.0`. CI builds `FiberMap.msi` (per-user, no
    admin, Start Menu shortcut, basemap included) and attaches it to a **draft** release with
-   `SHA256SUMS` and an SBOM.
+   per-platform `SHA256SUMS-*.txt` and SBOMs.
 3. Check the draft on GitHub and publish it. The installer is not code-signed yet
    (see the commented signtool step in `.github/workflows/build.yml`).

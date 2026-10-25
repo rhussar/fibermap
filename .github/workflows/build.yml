@@ -77,13 +77,19 @@ jobs:
         run: |
           cargo install cargo-cyclonedx --locked
           cargo cyclonedx --format json
+          # Per-platform names so the two runners don't overwrite each other on the release.
+          os=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')   # macOS runners have bash 3.2: no ${x,,}
+          mv fibermap.cdx.json "fibermap-$os.cdx.json"
           # sha256sum on Windows (Git Bash) and Linux, shasum on macOS; list only files this runner built.
+          # On Windows, Git Bash also matches `fibermap` to fibermap.exe, so check the .exe first.
           files=""
-          for f in FiberMap.dmg FiberMap.msi target/release/fibermap target/release/fibermap.exe; do
+          for f in FiberMap.dmg FiberMap.msi target/release/fibermap.exe; do
             [ -f "$f" ] && files="$files $f"
           done
-          if command -v sha256sum >/dev/null; then sha256sum $files > SHA256SUMS; else shasum -a 256 $files > SHA256SUMS; fi
-          cat SHA256SUMS
+          [ -f target/release/fibermap.exe ] || { [ -f target/release/fibermap ] && files="$files target/release/fibermap"; }
+          sums="SHA256SUMS-$os.txt"
+          if command -v sha256sum >/dev/null; then sha256sum $files > "$sums"; else shasum -a 256 $files > "$sums"; fi
+          cat "$sums"
       - uses: actions/upload-artifact@v4
         with:
           name: fibermap-${{ matrix.os }}
@@ -93,7 +99,7 @@ jobs:
             target/release/fibermap
             target/release/fibermap.exe
             *.cdx.json
-            SHA256SUMS
+            SHA256SUMS-*.txt
           if-no-files-found: ignore
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -103,5 +109,5 @@ jobs:
           files: |
             FiberMap.dmg
             FiberMap.msi
-            SHA256SUMS
+            SHA256SUMS-*.txt
             *.cdx.json

@@ -60,7 +60,8 @@ file *names* of imported sources, never paths.
   crates for Windows, almost all from the UI toolkit and SQLite).
 - CI (`.github/workflows/build.yml`) runs `cargo deny`, `cargo audit`, clippy with warnings as
   errors, and the test suite on macOS and Windows before building installers.
-- Each release attaches a CycloneDX SBOM and a `SHA256SUMS` file. Installers are per-user
+- Each release attaches a CycloneDX SBOM and a `SHA256SUMS` file per platform
+  (`fibermap-windows.cdx.json`, `SHA256SUMS-windows.txt`, and the macOS equivalents). Installers are per-user
   (no administrator rights) via cargo-wix (MSI) and cargo-bundle (DMG). The MSI installs to
   `%LOCALAPPDATA%\Programs\FiberMap` (the exe, its license and the `basemap` packs), adds one
   Start Menu shortcut and a `HKCU\Software\FiberMap` key Windows Installer uses to track it.
