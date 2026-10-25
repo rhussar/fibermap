@@ -24,9 +24,11 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     statusbar::draw(app, ui);
     if app.sidebar_collapsed {
         egui::Panel::left("layers").exact_size(40.0).resizable(false).frame(theme::panel_frame_tight()).show(ui, |ui| {
-            if icon_button(ui, "»", "Show the layers panel").clicked() {
-                app.sidebar_collapsed = false;
-            }
+            ui.vertical_centered(|ui| {
+                if panel_icon_button(ui, "Show the layers panel") {
+                    app.sidebar_collapsed = false;
+                }
+            });
         });
     } else {
         egui::Panel::left("layers").exact_size(theme::SIDEBAR_W).resizable(false).frame(theme::panel_frame()).show(ui, |ui| layers_panel::draw(app, ui));

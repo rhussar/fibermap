@@ -242,7 +242,7 @@ impl FiberMapApp {
         self.load_basemap_from(ctx, Basemap::search_dirs());
     }
 
-    /// Load packs from these folders on a worker thread (used at startup and by "Choose folder…").
+    /// Load packs from these folders on a worker thread (used at startup and by "Load new map…").
     pub fn load_basemap_from(&mut self, ctx: &egui::Context, dirs: Vec<PathBuf>) {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = ctx.clone();
@@ -871,7 +871,7 @@ impl FiberMapApp {
             if packs == 0 {
                 self.tasks.activity.log(NoticeKind::Warn, "No basemap packs found");
             } else {
-                self.tasks.activity.log(NoticeKind::Ok, format!("Basemap ready · {packs} pack{}", if packs == 1 { "" } else { "s" }));
+                self.tasks.activity.log(NoticeKind::Ok, format!("Basemap ready ({packs} pack{})", if packs == 1 { "" } else { "s" }));
             }
         }
         for (r, took) in self.tasks.poll() {
@@ -922,7 +922,7 @@ impl FiberMapApp {
                         if hrefs > 0 {
                             parts.push(format!("{hrefs} remote reference{}", if hrefs == 1 { "" } else { "s" }));
                         }
-                        self.notify(NoticeKind::Ok, format!("Imported {total} features · {} blocked", parts.join(" and ")));
+                        self.notify(NoticeKind::Ok, format!("Imported {total} features, {} blocked", parts.join(" and ")));
                     } else {
                         self.notify(NoticeKind::Ok, format!("Imported {total} features"));
                     }

@@ -14,15 +14,15 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui, area: egui::Rect) -> f32 {
     let id = egui::Id::unique("activity_dock_height");
     let last: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(30.0);
     let rect = egui::Rect::from_min_max(egui::pos2(area.min.x, area.max.y - last), area.max);
-    ui.painter().hline(area.x_range(), rect.top(), egui::Stroke::new(1.0, theme::BORDER));
+    ui.painter().rect_stroke(rect.shrink(0.5), 8.0, egui::Stroke::new(1.0, theme::BORDER), egui::StrokeKind::Inside);
     let used = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        .scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(DOCK_PAD, 0.0))), |ui| {
             ui.add_space(DOCK_PAD);
             header(app, ui);
             if app.tasks.activity.open {
                 ui.add_space(4.0);
                 let mut view = app.tasks.activity.view;
-                let history = format!("History · {}", app.undo.len() + app.redo.len());
+                let history = format!("History ({})", app.undo.len() + app.redo.len());
                 segmented(
                     ui,
                     &mut view,
@@ -59,7 +59,7 @@ fn header(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         let job = a.visible_jobs().last();
         let latest = a.entries().next();
         let (color, text, meta) = if let Some(j) = job {
-            let pct = j.progress.fraction().map(|f| format!(" · {:.0}%", f * 100.0)).unwrap_or_default();
+            let pct = j.progress.fraction().map(|f| format!(" {:.0}%", f * 100.0)).unwrap_or_default();
             (theme::ACCENT, format!("{}{pct}", j.label.trim_end_matches('…')), fmt_duration(j.started.elapsed()))
         } else if let Some(e) = latest {
             (notice_color(e.kind), e.text.clone(), fmt_age(e.at.elapsed()))
@@ -121,10 +121,7 @@ fn activity_list(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         muted(ui, "Nothing yet. Imports, cleanups and exports show up here.");
     }
     for e in entries {
-        let meta = match e.took {
-            Some(d) => format!("{} · took {}", fmt_age(e.at.elapsed()), fmt_duration(d)),
-            None => fmt_age(e.at.elapsed()),
-        };
+        let meta = fmt_age(e.at.elapsed());
         log_row(ui, e.kind, &e.text, &meta);
     }
 }

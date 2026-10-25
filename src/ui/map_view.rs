@@ -178,57 +178,42 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
         });
     }
 
-    // Key: built from the styles actually drawn. Drag to move; − collapses it to a small pill in
-    // the bottom-left corner, which expands it again.
+    // Key: built from the styles actually drawn. Drag to move; − hides it (bring it back from the
+    // map's ••• menu).
     let legend = app.legend();
-    if !legend.is_empty() {
-        if app.legend_hidden {
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0 - 30.0), Vec2::new(90.0, 30.0))));
-            overlay(&mut child, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    if ui.add(egui::Label::new(RichText::new("Key").strong()).sense(egui::Sense::click())).on_hover_text("Show the key").clicked() {
-                        app.legend_hidden = false;
-                    }
-                    if chevron(ui, false, "Show the key") {
-                        app.legend_hidden = false;
-                    }
-                });
-            });
-        } else {
-            let titled = !app.project.name.trim().is_empty();
-            let mut collapse = false;
-            egui::Area::new(egui::Id::unique("legend"))
-                .movable(true)
-                .constrain_to(rect.shrink(8.0))
-                .pivot(egui::Align2::LEFT_BOTTOM)
-                .default_pos(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0))
-                .show(&ctx, |ui| {
-                    ui.set_max_width(280.0);
-                    overlay(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        ui.horizontal(|ui| {
-                            let title = if titled { app.project.name.clone() } else { "Key".to_string() };
-                            ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if icon_button(ui, "−", "Collapse the key into the corner").clicked() {
-                                    collapse = true;
-                                }
-                            });
+    if !legend.is_empty() && !app.legend_hidden {
+        let titled = !app.project.name.trim().is_empty();
+        let mut hide = false;
+        egui::Area::new(egui::Id::unique("legend"))
+            .movable(true)
+            .constrain_to(rect.shrink(8.0))
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .default_pos(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0))
+            .show(&ctx, |ui| {
+                ui.set_max_width(280.0);
+                overlay(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.horizontal(|ui| {
+                        let title = if titled { app.project.name.clone() } else { "Key".to_string() };
+                        ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icon_button(ui, "−", "Hide the key. Show it again from the ••• menu.").clicked() {
+                                hide = true;
+                            }
                         });
-                        for e in legend {
-                            ui.horizontal(|ui| {
-                                swatch(ui, color_from_hex(&e.color), e.is_fill, e.width);
-                                ui.add(egui::Label::new(&e.label).truncate());
-                            });
-                        }
-                    })
+                    });
+                    for e in legend {
+                        ui.horizontal(|ui| {
+                            swatch(ui, color_from_hex(&e.color), e.is_fill, e.width);
+                            ui.add(egui::Label::new(&e.label).truncate());
+                        });
+                    }
                 })
-                .response
-                .on_hover_text("Drag to move");
-            if collapse {
-                app.legend_hidden = true;
-            }
+            })
+            .response
+            .on_hover_text("Drag to move");
+        if hide {
+            app.legend_hidden = true;
         }
     }
 
@@ -313,12 +298,14 @@ fn place_labels(app: &FiberMapApp, ui: &egui::Ui, rect: Rect) {
 
 /// Basemap theme and layer toggles (top-right).
 /// The map's own menu (top-right "•••"): basemap, what it shows, and which overlays are visible.
+/// It stays open while you flip switches and closes when you click elsewhere.
 fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
     let w = 44.0;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.right() - 12.0 - w, rect.top() + 12.0), Vec2::new(w, 34.0))).layout(egui::Layout::right_to_left(egui::Align::Min)));
     let before = app.basemap_settings;
     overlay_tight(&mut child, |ui| {
-        ui.menu_button(RichText::new("•••").size(13.0).color(theme::TEXT), |ui| {
+        let resp = ui.add(egui::Button::new(RichText::new("•••").size(13.0).color(theme::TEXT)).frame(false).min_size(Vec2::new(28.0, 24.0))).on_hover_text("Map options");
+        egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(230.0);
             ui.label(RichText::new("Basemap").strong());
             for t in Theme::ALL {
@@ -333,27 +320,28 @@ fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
                 toggle(ui, &mut app.basemap_settings.streets, "Streets", "Local streets where a street pack is installed (zoom 12+)");
             });
             ui.separator();
-            ui.label(RichText::new("On the map").strong());
+            ui.label(RichText::new("Show / hide").strong());
             toggle(ui, &mut app.show_zoom_controls, "Zoom controls", "The + − Fit buttons");
             let mut show_key = !app.legend_hidden;
-            if toggle(ui, &mut show_key, "Key", "Expand or collapse the key").changed() {
+            if toggle(ui, &mut show_key, "Key", "The map key").changed() {
                 app.legend_hidden = !show_key;
             }
             toggle(ui, &mut app.show_scale_bar, "Scale bar", "The mile marker in the corner");
             ui.separator();
             if app.basemap_loading.is_some() {
-                muted(ui, "Loading basemap…");
+                muted(ui, "Loading map…");
             } else if app.basemap.is_empty() {
-                muted(ui, "No basemap packs found.");
-                ui.label(RichText::new("Expected in a 'basemap' folder next to the app or in the FiberMap application-data folder.").small().color(theme::MUTED));
+                muted(ui, "No map files loaded.");
+                ui.label(RichText::new("Put .fmbasemap files in a 'basemap' folder next to the app, or load them below.").small().color(theme::MUTED));
             } else {
-                muted(ui, "Public domain: US Census TIGER/Line, Natural Earth.");
+                ui.label(RichText::new("Map data from the US Census Bureau and Natural Earth. Free to use, no license needed.").small().color(theme::MUTED));
             }
-            if button(ui, "Choose folder…", "Load .fmbasemap packs from another folder for this session").clicked() {
-                if let Some(dir) = rfd::FileDialog::new().set_title("Choose a folder with .fmbasemap packs").pick_folder() {
-                    app.load_basemap_from(ui.ctx(), vec![dir]);
+            if button(ui, "Load new map…", "Load .fmbasemap map files from your computer for this session").clicked() {
+                if let Some(files) = rfd::FileDialog::new().set_title("Load map files").add_filter("FiberMap basemap", &["fmbasemap"]).pick_files() {
+                    let mut dirs: Vec<std::path::PathBuf> = files.iter().filter_map(|f| f.parent().map(|p| p.to_path_buf())).collect();
+                    dirs.dedup();
+                    app.load_basemap_from(ui.ctx(), dirs);
                 }
-                ui.close();
             }
         });
     });

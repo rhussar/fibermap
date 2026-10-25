@@ -9,6 +9,10 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     egui::Panel::top("toolbar").frame(frame).show_separator_line(true).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
+            if primary_button(ui, "Import KMZ", "Add provider KML/KMZ files as layers  (⌘I)").clicked() {
+                dialogs::import(app, ctx);
+            }
+            ui.add_space(8.0);
             if button(ui, "New", "Start an empty project").clicked() {
                 if app.dirty { app.confirm = Some(Confirm::NewProject) } else { app.new_project() }
             }
@@ -31,9 +35,6 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
                 app.redo();
             }
             ui.add_space(8.0);
-            if primary_button(ui, "Import KMZ", "Add provider KML/KMZ files as layers  (⌘I)").clicked() {
-                dialogs::import(app, ctx);
-            }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(b) = &app.tasks.busy {
