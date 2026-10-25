@@ -3,6 +3,7 @@
 pub mod albers;
 
 use crate::model::{Coord, Feature, Geometry, RouteClass};
+use geo::concave_hull::ConcaveHullOptions;
 use geo::{Area, ConcaveHull, MultiPoint, Point as GPoint};
 use rstar::{PointDistance, RTree};
 use serde::{Deserialize, Serialize};
@@ -382,7 +383,8 @@ pub fn footprint(features: &[Feature], concavity: f64) -> Option<Geometry> {
         return None;
     }
     let mp = MultiPoint::from(pts);
-    let hull = mp.concave_hull(concavity.max(0.5));
+    // geo 0.33: concavity is the ratio edge_length / max_drill_distance; lower digs deeper, infinity is the convex hull.
+    let hull = mp.concave_hull_with_options(ConcaveHullOptions { concavity: concavity.max(0.5), length_threshold: 0.0 });
     let ring: Vec<Coord> = hull.exterior().coords().map(|c| [c.x, c.y]).collect();
     if ring.len() < 4 {
         return None;
