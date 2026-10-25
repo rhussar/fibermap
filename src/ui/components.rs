@@ -44,6 +44,57 @@ pub fn icon_button(ui: &mut Ui, icon: &str, tooltip: &str) -> Response {
     tip(ui.add(b), tooltip)
 }
 
+/// Visibility toggle drawn as an eye (open = shown, closed = hidden). Returns true when clicked.
+pub fn eye_button(ui: &mut Ui, visible: bool, tooltip: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 22.0), egui::Sense::click());
+    let resp = tip(resp, tooltip);
+    let color = if visible { TEXT } else { MUTED };
+    let p = ui.painter();
+    let c = rect.center();
+    let (w, h) = (8.0, 4.5);
+    let stroke = Stroke::new(1.4, if resp.hovered() { ACCENT } else { color });
+    if visible {
+        // Almond outline plus pupil.
+        let mut pts = Vec::with_capacity(32);
+        for i in 0..=14 {
+            let t = i as f32 / 14.0;
+            let x = c.x - w + 2.0 * w * t;
+            let y = c.y - h * (1.0 - (2.0 * t - 1.0).powi(2));
+            pts.push(egui::pos2(x, y));
+        }
+        for i in (0..=14).rev() {
+            let t = i as f32 / 14.0;
+            let x = c.x - w + 2.0 * w * t;
+            let y = c.y + h * (1.0 - (2.0 * t - 1.0).powi(2));
+            pts.push(egui::pos2(x, y));
+        }
+        p.add(egui::Shape::closed_line(pts, stroke));
+        p.circle_filled(c, 2.2, stroke.color);
+    } else {
+        // Closed lid: a single downward arc.
+        let pts: Vec<egui::Pos2> = (0..=14)
+            .map(|i| {
+                let t = i as f32 / 14.0;
+                egui::pos2(c.x - w + 2.0 * w * t, c.y - 1.0 + h * (1.0 - (2.0 * t - 1.0).powi(2)))
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, stroke));
+    }
+    resp.clicked()
+}
+
+/// Small disclosure chevron (▸ / ▾) painted, since the bundled fonts lack the glyphs.
+pub fn chevron(ui: &mut Ui, open: bool, tooltip: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(16.0, 22.0), egui::Sense::click());
+    let resp = tip(resp, tooltip);
+    let c = rect.center();
+    let color = if resp.hovered() { ACCENT } else { MUTED };
+    let s = 3.5;
+    let pts = if open { vec![egui::pos2(c.x - s, c.y - s * 0.5), egui::pos2(c.x + s, c.y - s * 0.5), egui::pos2(c.x, c.y + s * 0.6)] } else { vec![egui::pos2(c.x - s * 0.5, c.y - s), egui::pos2(c.x + s * 0.6, c.y), egui::pos2(c.x - s * 0.5, c.y + s)] };
+    ui.painter().add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+    resp.clicked()
+}
+
 /// Section with a small uppercase title and generous spacing above.
 pub fn section<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.add_space(GAP_LG - GAP);

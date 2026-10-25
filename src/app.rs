@@ -580,7 +580,7 @@ impl FiberMapApp {
                 Page::Slide => "slide".into(),
                 Page::Letter => "letter".into(),
             },
-            legend: if self.legend_hidden { Vec::new() } else { self.legend() },
+            legend: self.legend(),
             meters_per_pixel: 0.0,
             png_width_px: 0,
             png_height_px: 0,

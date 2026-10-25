@@ -25,7 +25,8 @@ impl Harness {
         if self.screenshot.is_some() {
             if self.frame == 2 {
                 if let Ok(p) = std::env::var("FIBERMAP_OPEN") {
-                    app.import(&ctx, vec![PathBuf::from(p)]);
+                    // Several files may be given, separated by ';'.
+                    app.import(&ctx, p.split(';').filter(|s| !s.is_empty()).map(PathBuf::from).collect());
                 }
             }
             let imported = !app.project.layers.is_empty() && app.tasks.busy.is_none() && app.basemap_loading.is_none();
@@ -43,6 +44,14 @@ impl Harness {
                     }
                     Ok("cleaned") => app.run_cleanup(&ctx),
                     Ok("market") => app.tab = fibermap_lib::app::InspectorTab::Market,
+                    Ok("hidden") => {
+                        // Hide the first layer, collapse the key.
+                        if let Some(l) = app.project.layers.first_mut() {
+                            l.visible = false;
+                        }
+                        app.legend_hidden = true;
+                        app.view_changed();
+                    }
                     Ok("activity") => app.tasks.activity.set_open(true),
                     Ok("running") => {
                         app.tasks.activity.set_open(true);

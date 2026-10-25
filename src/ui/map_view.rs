@@ -173,41 +173,57 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
         }
     });
 
-    // Legend: built from the styles actually drawn; drag to move, × to hide.
+    // Key: built from the styles actually drawn. Drag to move; − collapses it to a small pill in
+    // the bottom-left corner, which expands it again.
     let legend = app.legend();
-    if !legend.is_empty() && !app.legend_hidden {
-        let titled = !app.project.name.trim().is_empty();
-        let mut hide = false;
-        egui::Area::new(egui::Id::unique("legend"))
-            .movable(true)
-            .constrain_to(rect.shrink(8.0))
-            .pivot(egui::Align2::LEFT_BOTTOM)
-            .default_pos(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0))
-            .show(&ctx, |ui| {
-                ui.set_max_width(280.0);
-                overlay(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.horizontal(|ui| {
-                        let title = if titled { app.project.name.clone() } else { "Key".to_string() };
-                        ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if icon_button(ui, "×", "Hide the key. Show it again from the Basemap menu.").clicked() {
-                                hide = true;
-                            }
-                        });
-                    });
-                    for e in legend {
-                        ui.horizontal(|ui| {
-                            swatch(ui, color_from_hex(&e.color), e.is_fill, e.width);
-                            ui.add(egui::Label::new(&e.label).truncate());
-                        });
+    if !legend.is_empty() {
+        if app.legend_hidden {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0 - 30.0), Vec2::new(90.0, 30.0))));
+            overlay(&mut child, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    if ui.add(egui::Label::new(RichText::new("Key").strong()).sense(egui::Sense::click())).on_hover_text("Show the key").clicked() {
+                        app.legend_hidden = false;
                     }
+                    if chevron(ui, false, "Show the key") {
+                        app.legend_hidden = false;
+                    }
+                });
+            });
+        } else {
+            let titled = !app.project.name.trim().is_empty();
+            let mut collapse = false;
+            egui::Area::new(egui::Id::unique("legend"))
+                .movable(true)
+                .constrain_to(rect.shrink(8.0))
+                .pivot(egui::Align2::LEFT_BOTTOM)
+                .default_pos(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0))
+                .show(&ctx, |ui| {
+                    ui.set_max_width(280.0);
+                    overlay(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.horizontal(|ui| {
+                            let title = if titled { app.project.name.clone() } else { "Key".to_string() };
+                            ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if icon_button(ui, "−", "Collapse the key into the corner").clicked() {
+                                    collapse = true;
+                                }
+                            });
+                        });
+                        for e in legend {
+                            ui.horizontal(|ui| {
+                                swatch(ui, color_from_hex(&e.color), e.is_fill, e.width);
+                                ui.add(egui::Label::new(&e.label).truncate());
+                            });
+                        }
+                    })
                 })
-            })
-            .response
-            .on_hover_text("Drag to move");
-        if hide {
-            app.legend_hidden = true;
+                .response
+                .on_hover_text("Drag to move");
+            if collapse {
+                app.legend_hidden = true;
+            }
         }
     }
 
@@ -311,7 +327,7 @@ fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
             });
             ui.separator();
             let mut show_key = !app.legend_hidden;
-            if toggle(ui, &mut show_key, "Map key", "Show the legend on the map and in PDF exports").changed() {
+            if toggle(ui, &mut show_key, "Map key", "Expand or collapse the key on the map").changed() {
                 app.legend_hidden = !show_key;
             }
             ui.separator();
