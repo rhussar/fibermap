@@ -972,6 +972,7 @@ dependencies = [
  "eframe",
  "egui",
  "env_logger",
+ "flate2",
  "geo",
  "image 0.24.9",
  "log",

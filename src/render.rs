@@ -1,8 +1,10 @@
 //! CPU renderer (tiny-skia). Used both for the interactive map texture and for PNG/PDF export so
 //! what you see is exactly what you export.
 
+use crate::basemap::{self, Basemap};
 use crate::model::{Coord, Geometry, Layer};
 use crate::viewport::Viewport;
+use std::sync::Arc;
 use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
 
 #[derive(Clone, Debug)]
@@ -12,11 +14,13 @@ pub struct RenderOptions {
     pub draw_ring: Vec<Coord>,
     /// Multiply stroke widths (e.g. 3.0 when exporting at 3x).
     pub scale: f32,
+    /// Drawn under the layers instead of the flat background.
+    pub basemap: Option<(Arc<Basemap>, basemap::Settings)>,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
-        RenderOptions { background: [0xee, 0xf1, 0xf5], selected: None, draw_ring: Vec::new(), scale: 1.0 }
+        RenderOptions { background: [0xee, 0xf1, 0xf5], selected: None, draw_ring: Vec::new(), scale: 1.0, basemap: None }
     }
 }
 
@@ -90,7 +94,10 @@ fn stroke(width: f32) -> Stroke {
 
 pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &RenderOptions) -> Pixmap {
     let mut pm = Pixmap::new(width.max(1), height.max(1)).expect("pixmap");
-    pm.fill(Color::from_rgba8(opts.background[0], opts.background[1], opts.background[2], 255));
+    match &opts.basemap {
+        Some((bm, settings)) if !bm.is_empty() && settings.theme != basemap::Theme::Off => bm.draw(&mut pm, vp, opts.scale, settings),
+        _ => pm.fill(Color::from_rgba8(opts.background[0], opts.background[1], opts.background[2], 255)),
+    }
     let id = Transform::identity();
     let mut paint = Paint { anti_alias: true, ..Default::default() };
 

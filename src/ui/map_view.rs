@@ -3,6 +3,7 @@
 use super::components::*;
 use super::theme;
 use crate::app::{class_spec, FiberMapApp, Tool};
+use crate::basemap::Theme;
 use crate::render::{render, RenderOptions};
 use egui::{Color32, Pos2, Rect, RichText, Sense, TextureHandle, TextureOptions, Vec2};
 use std::time::Duration;
@@ -38,7 +39,7 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         vp.height *= ppp as f64;
         vp.zoom += (ppp as f64).log2();
         let layers: Vec<&crate::model::Layer> = app.project.layers.iter().collect();
-        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: ppp };
+        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: ppp, basemap: app.basemap_render() };
         let pm = render(&layers, &vp, px_w as u32, px_h as u32, &opts);
         let img = egui::ColorImage::from_rgba_premultiplied([px_w, px_h], pm.data());
         TEXTURE.with(|t| {
@@ -108,6 +109,8 @@ fn handle_input(app: &mut FiberMapApp, ui: &mut egui::Ui, response: &egui::Respo
 
 fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
     let ctx = ui.ctx().clone();
+    place_labels(app, ui, rect);
+    basemap_switcher(app, ui, rect);
     // Zoom controls (top-left).
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.min + Vec2::splat(12.0), Vec2::new(52.0, 120.0))));
     overlay(&mut child, |ui| {
@@ -191,5 +194,67 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
                 ui.add_space(8.0);
             });
         });
+    }
+}
+
+fn color32(c: tiny_skia::Color) -> Color32 {
+    let c = c.to_color_u8();
+    Color32::from_rgb(c.red(), c.green(), c.blue())
+}
+
+/// City names from the basemap, drawn by egui so they stay crisp at any zoom.
+fn place_labels(app: &FiberMapApp, ui: &egui::Ui, rect: Rect) {
+    let st = app.basemap_settings.theme.style();
+    let (text, halo) = (color32(st.label), color32(st.label_halo));
+    let p = ui.painter().with_clip_rect(rect);
+    for (x, y, name, rank) in app.basemap.labels(&app.viewport, &app.basemap_settings, 6.6, 13.0) {
+        let size = match rank {
+            0..=2 => 13.5,
+            3..=5 => 12.5,
+            _ => 11.5,
+        };
+        let font = egui::FontId::proportional(size);
+        let pos = Pos2::new(rect.left() + x, rect.top() + y - 4.0);
+        p.circle_filled(Pos2::new(rect.left() + x, rect.top() + y), 2.2, text);
+        for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)] {
+            p.text(pos + Vec2::new(dx, dy), egui::Align2::CENTER_BOTTOM, &name, font.clone(), halo);
+        }
+        p.text(pos, egui::Align2::CENTER_BOTTOM, &name, font, text);
+    }
+}
+
+/// Basemap theme and layer toggles (top-right).
+fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
+    let w = 176.0;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.right() - 12.0 - w, rect.top() + 12.0), Vec2::new(w, 40.0))).layout(egui::Layout::right_to_left(egui::Align::Min)));
+    let before = app.basemap_settings;
+    overlay(&mut child, |ui| {
+        let title = format!("Basemap: {}", app.basemap_settings.theme.label());
+        ui.menu_button(title, |ui| {
+            ui.set_min_width(220.0);
+            ui.label(RichText::new("Basemap").strong());
+            for t in Theme::ALL {
+                ui.radio_value(&mut app.basemap_settings.theme, t, t.label());
+            }
+            ui.separator();
+            let on = app.basemap_settings.theme != Theme::Off;
+            ui.add_enabled_ui(on, |ui| {
+                toggle(ui, &mut app.basemap_settings.labels, "City names", "Place labels from Natural Earth");
+                toggle(ui, &mut app.basemap_settings.counties, "County lines", "Census county boundaries (zoom 7+)");
+                toggle(ui, &mut app.basemap_settings.rails, "Railroads", "Main-line railroads: common long-haul fiber rights-of-way");
+                toggle(ui, &mut app.basemap_settings.streets, "Streets", "Local streets where a street pack is installed (zoom 12+)");
+            });
+            ui.separator();
+            if app.basemap_loading.is_some() {
+                muted(ui, "Loading basemap…");
+            } else if app.basemap.is_empty() {
+                muted(ui, "No basemap packs found. Put .fmbasemap files in a basemap folder next to the app.");
+            } else {
+                muted(ui, "Public domain: US Census TIGER/Line, Natural Earth.");
+            }
+        });
+    });
+    if app.basemap_settings != before {
+        app.map_dirty = true;
     }
 }

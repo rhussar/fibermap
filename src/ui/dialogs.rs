@@ -48,13 +48,13 @@ fn save_path(app: &FiberMapApp, suffix: &str, ext: &str, label: &str) -> Option<
 
 pub fn export_png(app: &mut FiberMapApp, ctx: &egui::Context) {
     let Some(p) = save_path(app, "", "png", "PNG image") else { return };
-    app.tasks.export_image(ctx.clone(), app.visible_layers(), app.viewport, app.export.scale, None, p);
+    app.tasks.export_image(ctx.clone(), app.visible_layers(), app.viewport, app.export.scale, app.basemap_render(), None, p);
 }
 
 pub fn export_pdf(app: &mut FiberMapApp, ctx: &egui::Context) {
     let Some(p) = save_path(app, "", "pdf", "PDF") else { return };
     let layout = app.pdf_layout();
-    app.tasks.export_image(ctx.clone(), app.visible_layers(), app.viewport, app.export.scale, Some(layout), p);
+    app.tasks.export_image(ctx.clone(), app.visible_layers(), app.viewport, app.export.scale, app.basemap_render(), Some(layout), p);
 }
 
 pub fn export_svg(app: &mut FiberMapApp, ctx: &egui::Context) {

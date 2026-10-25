@@ -1,5 +1,6 @@
 //! Long-running work runs on worker threads so the UI never freezes. Results come back over a channel.
 
+use crate::basemap::{self, Basemap};
 use crate::error::Result;
 use crate::export::pdf::PdfLayout;
 use crate::model::{ImportReport, Layer, Project};
@@ -8,6 +9,7 @@ use crate::viewport::Viewport;
 use crate::{export, kml, render, store};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 
 pub enum TaskResult {
     Imported(Vec<Result<(String, Vec<crate::model::Feature>, ImportReport)>>),
@@ -94,7 +96,8 @@ impl Tasks {
     }
 
     /// Render the current view at `scale`x and write a PNG, or a PDF when `layout` is given.
-    pub fn export_image(&mut self, ctx: egui::Context, layers: Vec<Layer>, vp: Viewport, scale: f32, layout: Option<PdfLayout>, path: PathBuf) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_image(&mut self, ctx: egui::Context, layers: Vec<Layer>, vp: Viewport, scale: f32, basemap: Option<(Arc<Basemap>, basemap::Settings)>, layout: Option<PdfLayout>, path: PathBuf) {
         let label = if layout.is_some() { "Exporting PDF…" } else { "Exporting PNG…" };
         self.spawn(label, ctx, move || {
             let r = (|| -> Result<(String, PathBuf)> {
@@ -103,7 +106,7 @@ impl Tasks {
                 v.height *= scale as f64;
                 v.zoom += (scale as f64).log2();
                 let refs: Vec<&Layer> = layers.iter().collect();
-                let opts = RenderOptions { scale, ..Default::default() };
+                let opts = RenderOptions { scale, basemap, ..Default::default() };
                 let pm = render::render(&refs, &v, v.width as u32, v.height as u32, &opts);
                 let png = pm.encode_png().map_err(|e| crate::error::FmError::Other(e.to_string()))?;
                 match layout {

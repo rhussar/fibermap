@@ -25,6 +25,7 @@ quick-xml = "0.37"
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
 geo = "0.29"
 rstar = "0.12"
+flate2 = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 thiserror = "2"
 printpdf = { version = "0.7", default-features = false, features = ["embedded_images"] }

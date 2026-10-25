@@ -8,11 +8,13 @@ struct Shell {
     app: FiberMapApp,
     /// Dev/CI aid: `FIBERMAP_SCREENSHOT=out.png FIBERMAP_OPEN=file.kmz fibermap` imports the file,
     /// optionally runs a scripted step (`FIBERMAP_SCENE=clean|style|export|select`), saves a window
-    /// screenshot and exits.
+    /// screenshot and exits. `FIBERMAP_BASEMAP=light|dark|row|off` picks the basemap theme and
+    /// `FIBERMAP_VIEW=lon,lat,zoom` overrides the zoom-to-data view.
     screenshot: Option<PathBuf>,
     frame: u32,
     shot_requested: bool,
     scene_done: bool,
+    scene_frame: u32,
 }
 
 impl eframe::App for Shell {
@@ -25,9 +27,10 @@ impl eframe::App for Shell {
                     self.app.import(&ctx, vec![PathBuf::from(p)]);
                 }
             }
-            let imported = !self.app.project.layers.is_empty() && self.app.tasks.busy.is_none();
+            let imported = !self.app.project.layers.is_empty() && self.app.tasks.busy.is_none() && self.app.basemap_loading.is_none();
             if imported && self.frame > 10 && !self.scene_done {
                 self.scene_done = true;
+                self.scene_frame = self.frame;
                 match std::env::var("FIBERMAP_SCENE").as_deref() {
                     Ok("clean") => self.app.tab = fibermap_lib::app::InspectorTab::Clean,
                     Ok("style") => self.app.tab = fibermap_lib::app::InspectorTab::Style,
@@ -40,8 +43,22 @@ impl eframe::App for Shell {
                     Ok("cleaned") => self.app.run_cleanup(),
                     _ => {}
                 }
+                use fibermap_lib::basemap::Theme;
+                if let Ok(t) = std::env::var("FIBERMAP_BASEMAP") {
+                    self.app.basemap_settings.theme = match t.as_str() {
+                        "dark" => Theme::Dark,
+                        "row" => Theme::RightOfWay,
+                        "off" => Theme::Off,
+                        _ => Theme::Light,
+                    };
+                }
+                if let Some(v) = std::env::var("FIBERMAP_VIEW").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect::<Vec<_>>()).filter(|v| v.len() == 3) {
+                    self.app.viewport.center = [v[0], v[1]];
+                    self.app.viewport.zoom = v[2];
+                }
+                self.app.map_dirty = true;
             }
-            if imported && self.frame > 14 && !self.shot_requested {
+            if self.scene_done && self.frame > self.scene_frame + 4 && !self.shot_requested {
                 self.shot_requested = true;
                 let out = self.screenshot.clone().unwrap();
                 let ctx2 = ctx.clone();
@@ -67,7 +84,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             fibermap_lib::ui::theme::apply(&cc.egui_ctx);
-            Ok(Box::new(Shell { app: FiberMapApp::default(), screenshot: std::env::var_os("FIBERMAP_SCREENSHOT").map(PathBuf::from), frame: 0, shot_requested: false, scene_done: false }))
+            let mut app = FiberMapApp::default();
+            app.start_basemap_load(&cc.egui_ctx);
+            Ok(Box::new(Shell { app, screenshot: std::env::var_os("FIBERMAP_SCREENSHOT").map(PathBuf::from), frame: 0, shot_requested: false, scene_done: false, scene_frame: 0 }))
         }),
     )
 }

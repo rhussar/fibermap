@@ -1,5 +1,6 @@
 //! Application state and the per-frame update. UI drawing lives in `ui/`.
 
+use crate::basemap::{self, Basemap};
 use crate::export::pdf::{LegendEntry, PdfLayout};
 use crate::geom::{self, CleanupOptions, CleanupReport, Metrics};
 use crate::model::{Coord, Geometry, ImportReport, Layer, Project, RouteClass, Style};
@@ -8,6 +9,8 @@ use crate::ui::components::NoticeKind;
 use crate::viewport::Viewport;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,6 +92,10 @@ pub struct FiberMapApp {
     pub cursor: Option<Coord>,
     pub confirm: Option<Confirm>,
     pub renaming_layer: Option<(u64, String)>,
+    pub basemap: Arc<Basemap>,
+    pub basemap_settings: basemap::Settings,
+    /// Set while basemap packs load on a worker thread.
+    pub basemap_loading: Option<Receiver<Basemap>>,
 }
 
 pub enum Confirm {
@@ -132,11 +139,29 @@ impl Default for FiberMapApp {
             cursor: None,
             confirm: None,
             renaming_layer: None,
+            basemap: Arc::new(Basemap::empty()),
+            basemap_settings: basemap::Settings::default(),
+            basemap_loading: None,
         }
     }
 }
 
 impl FiberMapApp {
+    /// Load basemap packs in the background; the map shows a flat background until they arrive.
+    pub fn start_basemap_load(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Basemap::discover());
+            ctx.request_repaint();
+        });
+        self.basemap_loading = Some(rx);
+    }
+
+    pub fn basemap_render(&self) -> Option<(Arc<Basemap>, basemap::Settings)> {
+        Some((self.basemap.clone(), self.basemap_settings))
+    }
+
     pub fn notify(&mut self, kind: NoticeKind, text: impl Into<String>) {
         self.notice = Some(Notice { kind, text: text.into(), at: Instant::now() });
     }
@@ -467,6 +492,11 @@ impl FiberMapApp {
     // ---- task results ---------------------------------------------------
 
     pub fn handle_results(&mut self) {
+        if let Some(b) = self.basemap_loading.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.basemap = Arc::new(b);
+            self.basemap_loading = None;
+            self.map_dirty = true;
+        }
         for r in self.tasks.poll() {
             match r {
                 TaskResult::Imported(results) => {

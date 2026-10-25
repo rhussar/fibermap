@@ -1,3 +1,4 @@
 target/
 *.gpkg.tmp
 .DS_Store
+assets/basemap/*.fmbasemap
