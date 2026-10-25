@@ -22,18 +22,12 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
 
     toolbar::draw(app, ui);
     statusbar::draw(app, ui);
-    if app.sidebar_collapsed {
-        egui::Panel::left("layers").exact_size(40.0).resizable(false).frame(theme::panel_frame_tight()).show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                if panel_icon_button(ui, "Show the layers panel") {
-                    app.sidebar_collapsed = false;
-                }
-            });
-        });
-    } else {
+    if !app.sidebar_collapsed {
         egui::Panel::left("layers").exact_size(theme::SIDEBAR_W).resizable(false).frame(theme::panel_frame()).show(ui, |ui| layers_panel::draw(app, ui));
     }
-    egui::Panel::right("inspector").exact_size(theme::INSPECTOR_W).resizable(false).frame(theme::panel_frame()).show(ui, |ui| inspector::draw(app, ui));
+    if !app.inspector_collapsed {
+        egui::Panel::right("inspector").exact_size(theme::INSPECTOR_W).resizable(false).frame(theme::panel_frame()).show(ui, |ui| inspector::draw(app, ui));
+    }
     egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| map_view::draw(app, ui));
 
     confirm_dialog(app, ctx);

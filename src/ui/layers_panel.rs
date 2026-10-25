@@ -6,14 +6,7 @@ use crate::model::RouteClass;
 use egui::RichText;
 
 pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Layers").strong().size(15.0));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if panel_icon_button(ui, "Hide the layers panel") {
-                app.sidebar_collapsed = true;
-            }
-        });
-    });
+    ui.label(RichText::new("Layers").strong().size(15.0));
     ui.add_space(theme::GAP);
 
     if app.project.layers.is_empty() {

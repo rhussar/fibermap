@@ -161,6 +161,7 @@ pub struct FiberMapApp {
     /// When the view last moved; renders are cheaper while the user is still panning or zooming.
     pub last_view_change: Instant,
     pub sidebar_collapsed: bool,
+    pub inspector_collapsed: bool,
     pub show_zoom_controls: bool,
     pub show_scale_bar: bool,
 }
@@ -230,6 +231,7 @@ impl Default for FiberMapApp {
             legend_hidden: false,
             last_view_change: Instant::now(),
             sidebar_collapsed: false,
+            inspector_collapsed: false,
             show_zoom_controls: true,
             show_scale_bar: true,
         }

@@ -83,15 +83,19 @@ pub fn eye_button(ui: &mut Ui, visible: bool, tooltip: &str) -> bool {
     resp.clicked()
 }
 
-/// Sidebar toggle: a small window outline with a left pane.
-pub fn panel_icon_button(ui: &mut Ui, tooltip: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(26.0, 24.0), egui::Sense::click());
+/// Panel toggle: a small window outline with a pane on the left or right. `open` fills the pane.
+pub fn panel_icon_button(ui: &mut Ui, right: bool, open: bool, tooltip: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), egui::Sense::click());
     let resp = tip(resp, tooltip);
     let color = if resp.hovered() { ACCENT } else { TEXT };
-    let r = egui::Rect::from_center_size(rect.center(), Vec2::new(16.0, 12.0));
+    let r = egui::Rect::from_center_size(rect.center(), Vec2::new(17.0, 13.0));
     let p = ui.painter();
+    let x = if right { r.right() - 5.5 } else { r.left() + 5.5 };
+    if open {
+        let pane = if right { egui::Rect::from_min_max(egui::pos2(x, r.top()), r.max) } else { egui::Rect::from_min_max(r.min, egui::pos2(x, r.bottom())) };
+        p.rect_filled(pane, 2.0, color.gamma_multiply(0.35));
+    }
     p.rect_stroke(r, 2.0, Stroke::new(1.4, color), StrokeKind::Inside);
-    let x = r.left() + 5.5;
     p.line_segment([egui::pos2(x, r.top() + 1.0), egui::pos2(x, r.bottom() - 1.0)], Stroke::new(1.4, color));
     resp.clicked()
 }
