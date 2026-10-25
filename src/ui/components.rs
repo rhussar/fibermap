@@ -473,3 +473,84 @@ pub fn history_row(ui: &mut Ui, label: &str, meta: &str, state: HistoryState, to
     let r = if state == HistoryState::Current { r } else { r.on_hover_cursor(egui::CursorIcon::PointingHand) };
     tip(r, tooltip)
 }
+
+/// Button with a separate ▾ part that opens a menu. Returns (main part, arrow part) responses;
+/// attach the menu to the arrow part with `egui::Popup::menu`.
+pub fn split_button(ui: &mut Ui, label: &str, tooltip: &str, menu_tooltip: &str) -> (Response, Response) {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, TEXT);
+    let main_w = galley.size().x + 24.0;
+    let arrow_w = 24.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(main_w + arrow_w, 30.0), egui::Sense::hover());
+    let main_rect = egui::Rect::from_min_size(rect.min, Vec2::new(main_w, rect.height()));
+    let arrow_rect = egui::Rect::from_min_max(egui::pos2(main_rect.right(), rect.top()), rect.max);
+    let main = ui.interact(main_rect, egui::Id::unique(("split", label, "main")), egui::Sense::click());
+    let arrow = ui.interact(arrow_rect, split_menu_button_id(label), egui::Sense::click());
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&arrow));
+    let p = ui.painter();
+    let w = &ui.visuals().widgets;
+    let r = RADIUS;
+    p.rect_filled(rect, r, w.inactive.weak_bg_fill);
+    if main.hovered() {
+        p.rect_filled(main_rect, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, w.hovered.weak_bg_fill);
+    }
+    if arrow.hovered() || open {
+        p.rect_filled(arrow_rect, CornerRadius { nw: 0, sw: 0, ne: r, se: r }, w.hovered.weak_bg_fill);
+    }
+    p.rect_stroke(rect, r, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+    p.line_segment([egui::pos2(arrow_rect.left(), rect.top() + 6.0), egui::pos2(arrow_rect.left(), rect.bottom() - 6.0)], Stroke::new(1.0, BORDER));
+    p.galley(main_rect.center() - galley.size() / 2.0, galley, TEXT);
+    let c = arrow_rect.center();
+    p.line(vec![egui::pos2(c.x - 3.5, c.y - 1.5), egui::pos2(c.x, c.y + 2.0), egui::pos2(c.x + 3.5, c.y - 1.5)], Stroke::new(1.5, TEXT));
+    (tip(main, tooltip), tip(arrow, menu_tooltip))
+}
+
+/// Stable id of a split button's ▾ part; its menu is `egui::Popup::default_response_id` of this.
+pub fn split_menu_button_id(label: &str) -> egui::Id {
+    egui::Id::unique(("split", label, "menu"))
+}
+
+/// Undo (`back`) or redo arrow: a hooked arrow painted, since the fonts lack ↶ ↷.
+pub fn undo_arrow_button(ui: &mut Ui, back: bool, enabled: bool, tooltip: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let resp = tip(resp, tooltip);
+    let color = if !enabled { BORDER } else if resp.hovered() { ACCENT } else { TEXT };
+    if enabled && resp.hovered() {
+        ui.painter().rect_filled(rect, RADIUS, BG);
+    }
+    let c = rect.center();
+    let s = if back { 1.0 } else { -1.0 };
+    // Arrowhead at the top pointing away from the hook; hook on the far side curving back down.
+    let top = c.y - 3.5;
+    let bottom = c.y + 5.0;
+    let tip_x = c.x - 6.5 * s;
+    let hook_x = c.x + 2.5 * s;
+    let rad = (bottom - top) / 2.0;
+    let mut pts = vec![egui::pos2(tip_x, top)];
+    for i in 0..=12 {
+        let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 12.0;
+        pts.push(egui::pos2(hook_x + s * rad * a.cos(), top + rad + rad * a.sin()));
+    }
+    pts.push(egui::pos2(c.x - 3.0 * s, bottom));
+    let p = ui.painter();
+    p.line(pts, Stroke::new(1.6, color));
+    p.line(vec![egui::pos2(tip_x + 3.5 * s, top - 3.5), egui::pos2(tip_x, top), egui::pos2(tip_x + 3.5 * s, top + 3.5)], Stroke::new(1.6, color));
+    resp
+}
+
+/// Small circled "i" that shows `text` on hover.
+pub fn info_icon(ui: &mut Ui, text: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(20.0, 20.0), egui::Sense::hover());
+    let color = if resp.hovered() { ACCENT } else { MUTED };
+    let c = rect.center();
+    let p = ui.painter();
+    p.circle_stroke(c, 7.0, Stroke::new(1.3, color));
+    p.circle_filled(egui::pos2(c.x, c.y - 3.3), 1.1, color);
+    p.line_segment([egui::pos2(c.x, c.y - 1.0), egui::pos2(c.x, c.y + 3.8)], Stroke::new(1.5, color));
+    resp.on_hover_text(text)
+}
+
+/// Bold label heading a group of items inside a menu.
+pub fn menu_heading(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(11.5).color(MUTED).strong());
+}

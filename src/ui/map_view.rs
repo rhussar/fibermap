@@ -307,7 +307,14 @@ fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
         let resp = ui.add(egui::Button::new(RichText::new("•••").size(13.0).color(theme::TEXT)).frame(false).min_size(Vec2::new(28.0, 24.0))).on_hover_text("Map options");
         egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(230.0);
-            ui.label(RichText::new("Basemap").strong());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Basemap").strong());
+                if !app.basemap.is_empty() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        info_icon(ui, "Map data from the US Census Bureau and Natural Earth. Free to use, no license needed.");
+                    });
+                }
+            });
             for t in Theme::ALL {
                 ui.radio_value(&mut app.basemap_settings.theme, t, t.label());
             }
@@ -333,8 +340,6 @@ fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
             } else if app.basemap.is_empty() {
                 muted(ui, "No map files loaded.");
                 ui.label(RichText::new("Put .fmbasemap files in a 'basemap' folder next to the app, or load them below.").small().color(theme::MUTED));
-            } else {
-                ui.label(RichText::new("Map data from the US Census Bureau and Natural Earth. Free to use, no license needed.").small().color(theme::MUTED));
             }
             if button(ui, "Load new map…", "Load .fmbasemap map files from your computer for this session").clicked() {
                 if let Some(files) = rfd::FileDialog::new().set_title("Load map files").add_filter("FiberMap basemap", &["fmbasemap"]).pick_files() {

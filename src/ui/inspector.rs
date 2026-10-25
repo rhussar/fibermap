@@ -1,6 +1,6 @@
 use super::components::*;
-use super::{dialogs, theme};
-use crate::app::{class_spec, Confirm, FiberMapApp, InspectorTab, Page, Tool, CLASSES};
+use super::theme;
+use crate::app::{class_spec, Confirm, FiberMapApp, InspectorTab, Tool, CLASSES};
 use crate::ui::statusbar::group;
 use crate::model::{Geometry, RouteClass};
 use egui::RichText;
@@ -20,7 +20,6 @@ fn tabs(app: &mut FiberMapApp, ui: &mut egui::Ui) {
             (InspectorTab::Clean, "Clean", "Fix geometry and classify routes"),
             (InspectorTab::Market, "Market", "Footprint outline and clip to a market area"),
             (InspectorTab::Style, "Style", "Colors and line weights by route class"),
-            (InspectorTab::Export, "Export", "Presentation and data exports"),
         ],
     );
     ui.add_space(theme::GAP);
@@ -31,7 +30,6 @@ fn tabs(app: &mut FiberMapApp, ui: &mut egui::Ui) {
             InspectorTab::Clean => clean_tab(app, ui),
             InspectorTab::Market => market_tab(app, ui),
             InspectorTab::Style => style_tab(app, ui),
-            InspectorTab::Export => export_tab(app, ui),
         }
     });
 }
@@ -320,67 +318,3 @@ fn style_tab(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     });
 }
 
-fn export_tab(app: &mut FiberMapApp, ui: &mut egui::Ui) {
-    let ctx = ui.ctx().clone();
-    section(ui, "Layout", |ui| {
-        text_input(ui, &mut app.export.title, "Title", "Printed at the top of the PDF");
-        text_input(ui, &mut app.export.subtitle, "Subtitle (optional)", "");
-        text_area(ui, &mut app.export.source, "Source note", 2, "Small print at the bottom of the PDF");
-        ui.horizontal(|ui| {
-            let w = (ui.available_width() - theme::GAP) / 2.0;
-            ui.scope(|ui| {
-                ui.set_width(w);
-                dropdown(ui, "page", &mut app.export.page, &[(Page::Slide, "16:9 slide"), (Page::Letter, "Letter landscape")], "Page size for PDF and SVG");
-            });
-            let mut q = if app.export.scale >= 3.0 { 3 } else if app.export.scale >= 2.0 { 2 } else { 1 };
-            ui.scope(|ui| {
-                ui.set_width(w);
-                if dropdown(ui, "quality", &mut q, &[(1, "Screen quality"), (2, "2× quality"), (3, "Print quality")], "Rendering detail. Print quality is 3× the screen resolution.") {
-                    app.export.scale = q as f32;
-                }
-            });
-        });
-        muted(ui, "Exports use the current map view. Frame it first.");
-    });
-    section(ui, "Presentation", |ui| {
-        if primary_button_wide(ui, "PDF with title and legend", "One-page PDF: map, title, legend, scale bar, north arrow, source note").clicked() && !dialogs::warn_no_layers(app) {
-            dialogs::export_pdf(app, &ctx);
-        }
-        ui.horizontal(|ui| {
-            let w = (ui.available_width() - theme::GAP) / 2.0;
-            if ui.add(egui::Button::new("PNG").min_size(egui::vec2(w, 30.0))).on_hover_text("Map image only, for PowerPoint").clicked() && !dialogs::warn_no_layers(app) {
-                dialogs::export_png(app, &ctx);
-            }
-            if ui.add(egui::Button::new("SVG").min_size(egui::vec2(w, 30.0))).on_hover_text("Vector routes for Illustrator / InDesign").clicked() && !dialogs::warn_no_layers(app) {
-                dialogs::export_svg(app, &ctx);
-            }
-        });
-    });
-    section(ui, "Data", |ui| {
-        ui.horizontal(|ui| {
-            let w = (ui.available_width() - theme::GAP) / 2.0;
-            if ui.add(egui::Button::new("Cleaned KMZ").min_size(egui::vec2(w, 30.0))).on_hover_text("Visible layers as a KMZ with styles, without any original metadata").clicked() && !dialogs::warn_no_layers(app) {
-                dialogs::export_kmz(app, &ctx);
-            }
-            if ui.add(egui::Button::new("GeoJSON").min_size(egui::vec2(w, 30.0))).on_hover_text("Visible layers as GeoJSON").clicked() && !dialogs::warn_no_layers(app) {
-                dialogs::export_geojson(app, &ctx);
-            }
-        });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            muted(ui, "Metadata is stripped from every export.");
-            help(ui, "Exports contain only names, folders, classes, styles and geometry. ExtendedData, file paths, author and document metadata are removed.");
-        });
-    });
-    let legend = app.legend();
-    if !legend.is_empty() {
-        section(ui, "Legend", |ui| {
-            for e in legend {
-                ui.horizontal(|ui| {
-                    swatch(ui, color_from_hex(&e.color), e.is_fill, e.width);
-                    ui.label(&e.label);
-                });
-            }
-        });
-    }
-}

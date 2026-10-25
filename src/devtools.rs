@@ -1,5 +1,5 @@
 //! Developer-only harness, compiled in with `--features devtools` and absent from release builds.
-//! `FIBERMAP_SCREENSHOT=out.png FIBERMAP_OPEN=file.kmz [FIBERMAP_SCENE=…, incl. activity|running|history] [FIBERMAP_BASEMAP=…]
+//! `FIBERMAP_SCREENSHOT=out.png FIBERMAP_OPEN=file.kmz [FIBERMAP_SCENE=…, incl. activity|running|history|savemenu] [FIBERMAP_BASEMAP=…]
 //! [FIBERMAP_VIEW=lon,lat,zoom]` imports a file, plays a scripted scene, saves a window screenshot
 //! and exits. Used for visual checks and CI.
 
@@ -36,7 +36,6 @@ impl Harness {
                 match std::env::var("FIBERMAP_SCENE").as_deref() {
                     Ok("clean") => app.tab = fibermap_lib::app::InspectorTab::Clean,
                     Ok("style") => app.tab = fibermap_lib::app::InspectorTab::Style,
-                    Ok("export") => app.tab = fibermap_lib::app::InspectorTab::Export,
                     Ok("select") => {
                         let (lid, fid) = app.project.layers.last().and_then(|l| l.features.first().map(|f| (l.id, f.id))).unwrap_or((0, 0));
                         app.selected = Some((lid, fid));
@@ -53,6 +52,7 @@ impl Harness {
                         app.view_changed();
                     }
                     Ok("activity") => app.tasks.activity.set_open(true),
+                    Ok("savemenu") => egui::Popup::open_id(&ctx, fibermap_lib::ui::components::split_menu_button_id("Save").with("popup")),
                     Ok("running") => {
                         app.tasks.activity.set_open(true);
                         app.run_cleanup(&ctx);

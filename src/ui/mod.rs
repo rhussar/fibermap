@@ -31,6 +31,7 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| map_view::draw(app, ui));
 
     confirm_dialog(app, ctx);
+    rename_file_dialog(app, ctx);
     if app.tasks.busy.is_some() || app.tasks.activity.is_active() {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     } else if app.tasks.activity.open {
@@ -136,5 +137,32 @@ fn confirm_dialog(app: &mut FiberMapApp, ctx: &egui::Context) {
         },
         Some(false) => {}
         None => app.confirm = Some(confirm),
+    }
+}
+
+fn rename_file_dialog(app: &mut FiberMapApp, ctx: &egui::Context) {
+    let Some(mut stem) = app.renaming_file.take() else { return };
+    let mut decision: Option<bool> = None;
+    egui::Window::new("Rename file").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        ui.set_width(300.0);
+        let r = text_input(ui, &mut stem, "File name", "New name for the .gpkg file, in the same folder");
+        r.request_focus();
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            decision = Some(true);
+        }
+        ui.add_space(theme::GAP);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if primary_button(ui, "Rename", "").clicked() {
+                decision = Some(true);
+            }
+            if button(ui, "Cancel", "").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                decision = Some(false);
+            }
+        });
+    });
+    match decision {
+        Some(true) => app.rename_project_file(&stem),
+        Some(false) => {}
+        None => app.renaming_file = Some(stem),
     }
 }

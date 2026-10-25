@@ -24,7 +24,6 @@ pub enum InspectorTab {
     Clean,
     Market,
     Style,
-    Export,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -143,6 +142,8 @@ pub struct FiberMapApp {
     pub cursor: Option<Coord>,
     pub confirm: Option<Confirm>,
     pub renaming_layer: Option<(u64, String)>,
+    /// New file name (without extension) while the "Rename file" dialog is open.
+    pub renaming_file: Option<String>,
     pub basemap: Arc<Basemap>,
     pub basemap_settings: basemap::Settings,
     /// Set while basemap packs load on a worker thread.
@@ -217,6 +218,7 @@ impl Default for FiberMapApp {
             cursor: None,
             confirm: None,
             renaming_layer: None,
+            renaming_file: None,
             basemap: Arc::new(Basemap::empty()),
             basemap_settings: basemap::Settings::default(),
             basemap_loading: None,
@@ -803,6 +805,31 @@ impl FiberMapApp {
         self.project.layers.retain(|l| l.id != id);
         self.project.log(format!("removed layer {id}"));
         self.changed();
+    }
+
+    /// Rename the saved project file in place, keeping its folder and extension.
+    pub fn rename_project_file(&mut self, stem: &str) {
+        let Some(old) = self.path.clone() else { return };
+        let stem = stem.trim();
+        if stem.is_empty() || stem.contains(['/', '\\', ':']) {
+            self.notify(NoticeKind::Warn, "Use a file name without slashes or colons");
+            return;
+        }
+        let new = old.with_file_name(format!("{stem}.gpkg"));
+        if new == old {
+            return;
+        }
+        if new.exists() {
+            self.notify(NoticeKind::Err, format!("{stem}.gpkg already exists"));
+            return;
+        }
+        match std::fs::rename(&old, &new) {
+            Ok(()) => {
+                self.path = Some(new);
+                self.notify(NoticeKind::Ok, format!("Renamed to {stem}.gpkg"));
+            }
+            Err(e) => self.notify(NoticeKind::Err, format!("Rename failed: {e}")),
+        }
     }
 
     pub fn new_project(&mut self) {

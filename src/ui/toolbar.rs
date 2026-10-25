@@ -1,6 +1,6 @@
 use super::components::*;
 use super::{dialogs, theme};
-use crate::app::{Confirm, FiberMapApp};
+use crate::app::{Confirm, FiberMapApp, Page};
 use egui::Margin;
 
 pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
@@ -29,11 +29,10 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if button(ui, "Save As", "Save a copy under a new name  (⇧⌘S)").clicked() {
-                    dialogs::save_project(app, ctx, true);
-                }
-                if button(ui, "Save", "Save the project  (⌘S)").clicked() {
-                    dialogs::save_project(app, ctx, false);
+                save_button(app, ui, ctx);
+                ui.add_space(4.0);
+                if panel_icon_button(ui, true, !app.inspector_collapsed, if app.inspector_collapsed { "Show the tools panel" } else { "Hide the tools panel" }) {
+                    app.inspector_collapsed = !app.inspector_collapsed;
                 }
                 ui.add_space(4.0);
                 let mut name = app.project.name.clone();
@@ -45,19 +44,69 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
                 }
                 r.on_hover_text("Deal name. Printed as the map title and used for file names.");
                 ui.add_space(4.0);
-                if panel_icon_button(ui, true, !app.inspector_collapsed, if app.inspector_collapsed { "Show the tools panel" } else { "Hide the tools panel" }) {
-                    app.inspector_collapsed = !app.inspector_collapsed;
-                }
-                ui.add_space(4.0);
                 let redo_tip = app.redo.last().map(|s| format!("Redo {}  (⇧⌘Z)", s.label)).unwrap_or_else(|| "Nothing to redo".into());
-                if ui.add_enabled(!app.redo.is_empty(), egui::Button::new("Redo").min_size(egui::vec2(0.0, 30.0))).on_hover_text(redo_tip).clicked() {
+                if undo_arrow_button(ui, false, !app.redo.is_empty(), &redo_tip).clicked() {
                     app.redo();
                 }
                 let undo_tip = app.undo.last().map(|s| format!("Undo {}  (⌘Z)", s.label)).unwrap_or_else(|| "Nothing to undo".into());
-                if ui.add_enabled(!app.undo.is_empty(), egui::Button::new("Undo").min_size(egui::vec2(0.0, 30.0))).on_hover_text(undo_tip).clicked() {
+                if undo_arrow_button(ui, true, !app.undo.is_empty(), &undo_tip).clicked() {
                     app.undo();
                 }
             });
         });
     });
+}
+
+type ExportFn = fn(&mut FiberMapApp, &egui::Context);
+
+/// Save, with a menu for Save As, renaming the file, and every export.
+fn save_button(app: &mut FiberMapApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let (main, arrow) = split_button(ui, "Save", "Save the project  (⌘S)", "Save As, rename and export");
+    if main.clicked() {
+        dialogs::save_project(app, ctx, false);
+    }
+    egui::Popup::menu(&arrow).show(|ui| {
+        ui.set_min_width(220.0);
+        if ui.button("Save As…").on_hover_text("Save a copy under a new name  (⇧⌘S)").clicked() {
+            dialogs::save_project(app, ctx, true);
+        }
+        let saved = app.path.is_some();
+        let r = ui.add_enabled(saved, egui::Button::new("Rename file…"));
+        let r = if saved { r.on_hover_text("Rename the saved .gpkg file") } else { r.on_disabled_hover_text("Save the project first") };
+        if r.clicked() {
+            app.renaming_file = app.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string());
+        }
+        ui.separator();
+        menu_heading(ui, "Export");
+        let exports: [(&str, &str, ExportFn); 5] = [
+            ("PDF with title and key…", "One page: map, title, key, scale bar, north arrow, source note", dialogs::export_pdf),
+            ("PNG image…", "Map image only, for PowerPoint", dialogs::export_png),
+            ("SVG…", "Vector routes for Illustrator / InDesign", dialogs::export_svg),
+            ("Cleaned KMZ…", "Visible layers with styles; original metadata removed", dialogs::export_kmz),
+            ("GeoJSON…", "Visible layers as GeoJSON; original metadata removed", dialogs::export_geojson),
+        ];
+        for (label, tip, f) in exports {
+            if ui.button(label).on_hover_text(tip).clicked() && !dialogs::warn_no_layers(app) {
+                f(app, ctx);
+            }
+        }
+        ui.menu_button("Export options", |ui| export_options(app, ui)).response.on_hover_text("Subtitle, source note, page size and quality. Exports use the current map view.");
+    });
+}
+
+fn export_options(app: &mut FiberMapApp, ui: &mut egui::Ui) {
+    ui.set_width(260.0);
+    text_input(ui, &mut app.export.subtitle, "Subtitle (optional)", "Printed under the title on the PDF");
+    text_area(ui, &mut app.export.source, "Source note", 2, "Small print at the bottom of the PDF");
+    ui.separator();
+    menu_heading(ui, "Page");
+    ui.radio_value(&mut app.export.page, Page::Slide, "16:9 slide").on_hover_text("PDF and SVG page size");
+    ui.radio_value(&mut app.export.page, Page::Letter, "Letter landscape").on_hover_text("PDF and SVG page size");
+    ui.separator();
+    menu_heading(ui, "Quality");
+    for (q, label, tip) in [(1.0, "Screen", "Same detail as on screen"), (2.0, "2×", "Twice the screen resolution"), (3.0, "Print", "3× the screen resolution")] {
+        if ui.radio(app.export.scale == q, label).on_hover_text(tip).clicked() {
+            app.export.scale = q;
+        }
+    }
 }
