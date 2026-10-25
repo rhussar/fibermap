@@ -93,14 +93,13 @@ impl State {
     }
 }
 
-fn local(name: &[u8]) -> String {
-    let s = String::from_utf8_lossy(name);
-    s.rsplit(':').next().unwrap_or(&s).to_string()
+fn local(name: &str) -> String {
+    name.rsplit(':').next().unwrap_or(name).to_string()
 }
 
 fn attr_id(e: &BytesStart) -> Option<String> {
     for a in e.attributes().flatten() {
-        if a.key.local_name().as_ref() == b"id" {
+        if a.key.local_name().as_ref() == "id" {
             return a.normalized_value(quick_xml::XmlVersion::default()).ok().map(|v| v.to_string());
         }
     }
@@ -267,11 +266,10 @@ pub fn parse_kml_with(bytes: &[u8], on_progress: &dyn Fn(f64)) -> Result<(Vec<Fe
                 st.stack.pop();
             }
             Event::Text(t) => {
-                let raw = t.xml_content(quick_xml::XmlVersion::default()).map_err(|e| FmError::Other(e.to_string()))?;
-                st.text.push_str(&raw);
+                st.text.push_str(&t.xml_content(quick_xml::XmlVersion::default()));
             }
             Event::CData(c) => {
-                st.text.push_str(&String::from_utf8_lossy(&c));
+                st.text.push_str(&c);
             }
             Event::GeneralRef(r) => {
                 // Only numeric references and the five predefined entities can occur: DOCTYPE
@@ -279,8 +277,7 @@ pub fn parse_kml_with(bytes: &[u8], on_progress: &dyn Fn(f64)) -> Result<(Vec<Fe
                 if let Some(ch) = r.resolve_char_ref().map_err(FmError::Xml)? {
                     st.text.push(ch);
                 } else {
-                    let name = r.decode().map_err(|e| FmError::Other(e.to_string()))?;
-                    match name.as_ref() {
+                    match r.as_ref() {
                         "amp" => st.text.push('&'),
                         "lt" => st.text.push('<'),
                         "gt" => st.text.push('>'),
