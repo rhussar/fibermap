@@ -23,7 +23,7 @@ pub fn read_kmz(bytes: &[u8]) -> Result<Vec<u8>> {
         // Path traversal: zip's enclosed_name rejects `..` and absolute paths.
         let name = match entry.enclosed_name() {
             Some(p) => p.to_string_lossy().to_string(),
-            None => return Err(FmError::Rejected(format!("unsafe zip entry path: {}", entry.name()))),
+            None => return Err(FmError::Rejected(format!("unsafe zip entry path: {}", entry.name().map(|n| n.to_string()).unwrap_or_else(|_| "<undecodable>".into())))),
         };
         let size = entry.size();
         let comp = entry.compressed_size().max(1);

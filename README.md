@@ -13,7 +13,7 @@ One native Rust binary. Mac is the development platform; Windows is the ship tar
 |---|---|
 | UI | [egui](https://github.com/emilk/egui) / eframe (native, GPU-composited, no web view) |
 | Map | Own Web Mercator viewport + `tiny-skia` CPU renderer with per-zoom vertex thinning and culling. The same renderer produces the exports, so what you see is what you get. |
-| Core | `quick-xml` (KML), `zip` (KMZ), `geo` + `rstar` (cleanup, hull, index), `rusqlite` (GeoPackage), `printpdf` |
+| Core | `quick-xml` (KML), `zip` (KMZ), `geo` + `rstar` (cleanup, hull, index), `rusqlite` (GeoPackage); PDF written by a small in-tree writer |
 | Project file | GeoPackage `.gpkg` (QGIS can open it) |
 | Basemap | Offline vector packs from **public-domain** US Census TIGER/Line + Natural Earth (no attribution or license fees), rendered by the same tiny-skia renderer into cached tiles. See [Basemap](#basemap). |
 | Dialogs | `rfd` native file dialogs |

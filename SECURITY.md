@@ -39,6 +39,7 @@ The only untrusted input is files. Each parser is bounded:
 | GeoPackage | Malicious SQLite file | Opened read-only with `trusted_schema=OFF`, `cell_size_check=ON`, `query_only=ON`; row count capped; geometry decoder bounds-checked (`src/store/`) |
 | Any | Parser crash | Workers run under `catch_unwind`; a bad file produces an error message, never a crash |
 | Any | Memory-safety bugs | The whole crate is `#![forbid(unsafe_code)]`; SQLite is the vendored C library, used only through the `rusqlite` safe API |
+| PDF export | Third-party PDF library surface | None: the PDF writer is ~200 lines in `src/export/pdf.rs` (PDF 1.4, one page, one Flate image, standard Helvetica fonts) |
 
 Property-based tests (`tests/hostile_input.rs`) feed random bytes and adversarial XML to every
 parser on each run.
@@ -47,13 +48,16 @@ parser on each run.
 
 Exports contain geometry, names, folder names, route classes and colors. The importer discards
 `ExtendedData`, descriptions, embedded images and original file paths at parse time, so they
-cannot reappear in any export. PNGs are re-encoded by the app. PDFs carry the creation time and
-"FiberMap" as producer, nothing else. Project files store file *names* of imported sources, never
-paths.
+cannot reappear in any export. PNGs are re-encoded by the app. A PDF's information dictionary holds
+only the map title and "FiberMap" as producer: no author, no dates, no XMP. Project files store
+file *names* of imported sources, never paths.
 
 ## Build provenance
 
-- `Cargo.lock` is committed; CI builds with `--locked`.
+- `Cargo.lock` is committed; CI builds with `--locked`. `cargo deny check` passes on all four
+  gates (advisories, bans, licenses, sources) against the shipping targets; the policy is in
+  `deny.toml` and the per-target dependency count is printed by the review script (about 170
+  crates for Windows, almost all from the UI toolkit and SQLite).
 - CI (`.github/workflows/build.yml`) runs `cargo deny`, `cargo audit`, clippy with warnings as
   errors, and the test suite on macOS and Windows before building installers.
 - Each release attaches a CycloneDX SBOM and a `SHA256SUMS` file. Installers are per-user

@@ -79,6 +79,9 @@ struct State {
     report: ImportReport,
     pending: Vec<(Placemark, String)>, // (placemark, folder path)
     vertices: usize,
+    /// Text of the element being read. quick-xml splits text around entity references, so the
+    /// pieces are joined here and handled once, when the element closes.
+    text: String,
 }
 
 impl State {
@@ -98,7 +101,7 @@ fn local(name: &[u8]) -> String {
 fn attr_id(e: &BytesStart) -> Option<String> {
     for a in e.attributes().flatten() {
         if a.key.local_name().as_ref() == b"id" {
-            return a.unescape_value().ok().map(|v| v.to_string());
+            return a.normalized_value(quick_xml::XmlVersion::default()).ok().map(|v| v.to_string());
         }
     }
     None
@@ -133,19 +136,32 @@ pub const MAX_VERTICES: usize = 60_000_000;
 pub const MAX_DEPTH: usize = 512;
 
 pub fn parse_kml(bytes: &[u8]) -> Result<(Vec<Feature>, ImportReport)> {
+    parse_kml_with(bytes, &|_| {})
+}
+
+/// `parse_kml` that reports the fraction of the document read.
+pub fn parse_kml_with(bytes: &[u8], on_progress: &dyn Fn(f64)) -> Result<(Vec<Feature>, ImportReport)> {
+    let len = bytes.len().max(1) as f64;
+    let mut events = 0u32;
     let mut reader = Reader::from_reader(bytes);
-    reader.config_mut().trim_text(true);
+    // Text is not trimmed per chunk (that would eat spaces around entity references); consumers trim.
+    reader.config_mut().trim_text(false);
     reader.config_mut().expand_empty_elements = true;
     let mut buf = Vec::new();
     let mut st = State::default();
 
     loop {
+        events = events.wrapping_add(1);
+        if events % 8192 == 0 {
+            on_progress(reader.buffer_position() as f64 / len);
+        }
         let ev = reader.read_event_into(&mut buf).map_err(FmError::Xml)?;
         match ev {
             Event::DocType(_) => {
                 return Err(FmError::Rejected("KML contains a DOCTYPE; DTDs and entities are not allowed".into()));
             }
             Event::Start(e) => {
+                st.text.clear();
                 let name = local(e.name().as_ref());
                 if st.stack.len() >= MAX_DEPTH {
                     return Err(FmError::Rejected(format!("XML nested deeper than {MAX_DEPTH} levels")));
@@ -182,6 +198,12 @@ pub fn parse_kml(bytes: &[u8]) -> Result<(Vec<Feature>, ImportReport)> {
                 }
             }
             Event::End(e) => {
+                if !st.text.trim().is_empty() {
+                    let text = std::mem::take(&mut st.text);
+                    handle_text(&mut st, &text);
+                } else {
+                    st.text.clear();
+                }
                 let name = local(e.name().as_ref());
                 match name.as_str() {
                     "Folder" | "Document" => {
@@ -245,12 +267,28 @@ pub fn parse_kml(bytes: &[u8]) -> Result<(Vec<Feature>, ImportReport)> {
                 st.stack.pop();
             }
             Event::Text(t) => {
-                let text = t.unescape().map_err(FmError::Xml)?.to_string();
-                handle_text(&mut st, &text);
+                let raw = t.xml_content(quick_xml::XmlVersion::default()).map_err(|e| FmError::Other(e.to_string()))?;
+                st.text.push_str(&raw);
             }
             Event::CData(c) => {
-                let text = String::from_utf8_lossy(&c).to_string();
-                handle_text(&mut st, &text);
+                st.text.push_str(&String::from_utf8_lossy(&c));
+            }
+            Event::GeneralRef(r) => {
+                // Only numeric references and the five predefined entities can occur: DOCTYPE
+                // (and therefore any custom entity) was rejected above. Anything else is an error.
+                if let Some(ch) = r.resolve_char_ref().map_err(FmError::Xml)? {
+                    st.text.push(ch);
+                } else {
+                    let name = r.decode().map_err(|e| FmError::Other(e.to_string()))?;
+                    match name.as_ref() {
+                        "amp" => st.text.push('&'),
+                        "lt" => st.text.push('<'),
+                        "gt" => st.text.push('>'),
+                        "quot" => st.text.push('"'),
+                        "apos" => st.text.push('\''),
+                        other => return Err(FmError::Rejected(format!("undeclared entity reference &{other};"))),
+                    }
+                }
             }
             Event::Eof => break,
             _ => {}
