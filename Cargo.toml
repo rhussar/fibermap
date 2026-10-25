@@ -27,7 +27,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 geo = "0.29"
 rstar = "0.12"
 flate2 = "1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 thiserror = "2"
 image = { version = "0.24", default-features = false, features = ["png", "jpeg"] }
 chrono = "0.4"
