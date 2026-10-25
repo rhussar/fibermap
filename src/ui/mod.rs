@@ -68,8 +68,9 @@ fn handle_shortcuts(app: &mut FiberMapApp, ctx: &egui::Context) {
             app.draw_ring.clear();
             app.tool = crate::app::Tool::Pan;
             app.map_dirty = true;
-        } else if app.selected.is_some() {
+        } else if app.selected.is_some() || app.selected_folder.is_some() {
             app.selected = None;
+            app.selected_folder = None;
             app.map_dirty = true;
         }
     }

@@ -49,6 +49,51 @@ pub const CLASSES: [ClassSpec; 6] = [
     ClassSpec { id: RouteClass::Unclassified, label: "Other", color: "#6b7280", width: 1.5 },
 ];
 
+/// Split a KML folder path ("Doc/Metro Rings/DFW") into folder names. Paths are joined with "/",
+/// so a "/" with a space on both sides ("BACKBONE / Long Haul") is part of a name, not a separator.
+pub fn folder_segments(path: &str) -> Vec<&str> {
+    let b = path.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, &c) in b.iter().enumerate() {
+        let spaced = i > 0 && i + 1 < b.len() && b[i - 1] == b' ' && b[i + 1] == b' ';
+        if c == b'/' && !spaced {
+            out.push(&path[start..i]);
+            start = i + 1;
+        }
+    }
+    out.push(&path[start..]);
+    out.into_iter().filter(|s| !s.trim().is_empty()).collect()
+}
+
+/// Shortest readable name for each folder path: the last folder name, plus as many parent names
+/// as it takes to tell apart paths that end the same ("Metro Rings › DFW" vs "Copy of Metro Rings › DFW").
+pub fn short_folder_names(paths: &[String]) -> Vec<String> {
+    let segs: Vec<Vec<&str>> = paths.iter().map(|p| folder_segments(p)).collect();
+    let mut depth = vec![1usize; paths.len()];
+    let name = |i: usize, d: usize| -> String {
+        let s = &segs[i];
+        if s.is_empty() {
+            return String::new();
+        }
+        s[s.len().saturating_sub(d)..].join(" › ")
+    };
+    loop {
+        let names: Vec<String> = (0..paths.len()).map(|i| name(i, depth[i])).collect();
+        let mut grew = false;
+        for i in 0..paths.len() {
+            let clash = (0..paths.len()).any(|j| j != i && names[j] == names[i] && paths[j] != paths[i]);
+            if clash && depth[i] < segs[i].len() {
+                depth[i] += 1;
+                grew = true;
+            }
+        }
+        if !grew {
+            return names;
+        }
+    }
+}
+
 pub fn class_spec(c: RouteClass) -> &'static ClassSpec {
     CLASSES.iter().find(|s| s.id == c).unwrap_or(&CLASSES[5])
 }
@@ -103,6 +148,10 @@ pub struct FiberMapApp {
     pub undo: Vec<(String, Project)>,
     pub redo: Vec<(String, Project)>,
     pub folders_open: bool,
+    /// A whole KML folder selected in the layers panel: (layer, folder path).
+    pub selected_folder: Option<(u64, String)>,
+    pub expanded_folders: std::collections::HashSet<(u64, String)>,
+    pub legend_hidden: bool,
 }
 
 pub const UNDO_DEPTH: usize = 30;
@@ -157,6 +206,9 @@ impl Default for FiberMapApp {
             undo: Vec::new(),
             redo: Vec::new(),
             folders_open: true,
+            selected_folder: None,
+            expanded_folders: std::collections::HashSet::new(),
+            legend_hidden: false,
         }
     }
 }
@@ -240,6 +292,43 @@ impl FiberMapApp {
                 self.selected = None;
             }
         }
+        if let Some((lid, folder)) = &self.selected_folder {
+            if !self.project.layer(*lid).map(|l| l.features.iter().any(|f| &f.folder == folder)).unwrap_or(false) {
+                self.selected_folder = None;
+            }
+        }
+    }
+
+    pub fn select_feature(&mut self, sel: Option<(u64, u64)>) {
+        self.selected = sel;
+        if sel.is_some() {
+            self.selected_folder = None;
+        }
+        self.map_dirty = true;
+    }
+
+    pub fn select_folder(&mut self, sel: Option<(u64, String)>) {
+        if sel.is_some() {
+            self.selected = None;
+        }
+        self.selected_folder = sel;
+        self.map_dirty = true;
+    }
+
+    pub fn folder_bounds(&self, layer_id: u64, folder: &str) -> Option<[f64; 4]> {
+        let l = self.project.layer(layer_id)?;
+        crate::model_iter::bounds(l.features.iter().filter(|f| f.folder == folder).map(|f| &f.geometry))
+    }
+
+    pub fn folder_metrics(&self, layer_id: u64, folder: &str) -> Option<Metrics> {
+        let l = self.project.layer(layer_id)?;
+        let fs: Vec<crate::model::Feature> = l.features.iter().filter(|f| f.folder == folder).cloned().collect();
+        Some(geom::metrics(&fs))
+    }
+
+    pub fn feature_bounds(&self, layer_id: u64, fid: u64) -> Option<[f64; 4]> {
+        let l = self.project.layer(layer_id)?;
+        crate::model_iter::bounds(l.features.iter().filter(|f| f.id == fid).map(|f| &f.geometry))
     }
 
     pub fn metrics_for(&self, layer: u64) -> Option<&Metrics> {
@@ -283,33 +372,80 @@ impl FiberMapApp {
         v
     }
 
-    /// Legend that matches what is drawn. One visible layer: one row per route class, using the
-    /// most common stroke color of that class. Several visible layers (competitive maps): one row
-    /// per layer in its dominant color.
+    /// Legend that matches what is drawn: one row per distinct drawn style. A row is named after
+    /// its route class when that class has a single style on the map; otherwise after what tells
+    /// the styles apart (layer or folder), e.g. "Long haul (Intercity)" or, for provider
+    /// footprints in one competitive KMZ, the provider folder name.
     pub fn legend(&self) -> Vec<LegendEntry> {
-        fn dominant<'a>(fs: impl Iterator<Item = &'a crate::model::Feature>) -> Option<(String, f32, bool)> {
-            let mut counts: HashMap<(String, bool), (usize, f32)> = HashMap::new();
-            for f in fs {
-                let fill = matches!(f.geometry, Geometry::Polygon(_));
-                let e = counts.entry((f.style.stroke.clone(), fill)).or_insert((0, f.style.width));
-                e.0 += 1;
-            }
-            counts.into_iter().max_by_key(|(_, (n, _))| *n).map(|((c, fill), (_, w))| (c, w, fill))
+        struct Group {
+            color: String,
+            is_fill: bool,
+            count: usize,
+            widths: HashMap<u32, usize>,
+            classes: HashMap<RouteClass, usize>,
+            layers: Vec<u64>,
+            folders: Vec<String>,
         }
         let visible: Vec<&Layer> = self.project.layers.iter().filter(|l| l.visible && !l.features.is_empty()).collect();
-        if visible.len() > 1 {
-            return visible
-                .iter()
-                .filter_map(|l| dominant(l.features.iter().filter(|f| f.visible)).map(|(color, width, is_fill)| LegendEntry { label: l.name.clone(), color, width, is_fill }))
-                .collect();
-        }
-        let mut out = Vec::new();
-        for c in self.used_classes() {
-            if let Some((color, width, is_fill)) = dominant(visible.iter().flat_map(|l| l.features.iter()).filter(|f| f.visible && f.class == c)) {
-                out.push(LegendEntry { label: class_spec(c).label.into(), color, width, is_fill: is_fill || c == RouteClass::Footprint });
+        let mut groups: Vec<Group> = Vec::new();
+        let mut index: HashMap<(String, bool), usize> = HashMap::new();
+        for l in &visible {
+            for f in l.features.iter().filter(|f| f.visible) {
+                let is_fill = matches!(f.geometry, Geometry::Polygon(_));
+                let color = if is_fill { f.style.fill.clone() } else { f.style.stroke.clone() };
+                let i = *index.entry((color.to_ascii_lowercase(), is_fill)).or_insert_with(|| {
+                    groups.push(Group { color, is_fill, count: 0, widths: HashMap::new(), classes: HashMap::new(), layers: Vec::new(), folders: Vec::new() });
+                    groups.len() - 1
+                });
+                let g = &mut groups[i];
+                g.count += 1;
+                *g.widths.entry((f.style.width * 10.0).round() as u32).or_default() += 1;
+                *g.classes.entry(f.class).or_default() += 1;
+                if !g.layers.contains(&l.id) {
+                    g.layers.push(l.id);
+                }
+                if !g.folders.contains(&f.folder) {
+                    g.folders.push(f.folder.clone());
+                }
             }
         }
-        out
+        let class_of = |g: &Group| g.classes.iter().max_by_key(|(c, n)| (**n, std::cmp::Reverse(CLASSES.iter().position(|s| s.id == **c)))).map(|(c, _)| *c).unwrap_or(RouteClass::Unclassified);
+        let all_folders: Vec<String> = {
+            let mut v: Vec<String> = groups.iter().flat_map(|g| g.folders.iter().cloned()).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        let short: HashMap<&String, String> = all_folders.iter().zip(short_folder_names(&all_folders)).collect();
+        let layer_name = |id: u64| self.project.layer(id).map(|l| l.name.clone()).unwrap_or_default();
+
+        let mut rows: Vec<(usize, usize, LegendEntry)> = Vec::new(); // (class order, -count, entry)
+        for g in &groups {
+            let c = class_of(g);
+            let siblings = groups.iter().filter(|h| class_of(h) == c).count();
+            let label = if siblings == 1 {
+                class_spec(c).label.to_string()
+            } else {
+                let by_layer = visible.len() > 1 && g.layers.len() == 1 && groups.iter().filter(|h| class_of(h) == c && h.layers == g.layers).count() == 1;
+                let what = if by_layer {
+                    layer_name(g.layers[0])
+                } else {
+                    let names: Vec<&str> = g.folders.iter().map(|f| short.get(f).map(String::as_str).unwrap_or("(no folder)")).collect();
+                    match names.len() {
+                        1 => names[0].to_string(),
+                        2 => format!("{}, {}", names[0], names[1]),
+                        n => format!("{}, {} +{}", names[0], names[1], n - 2),
+                    }
+                };
+                // Polygon footprints (provider areas) and unclassified features read best by name alone.
+                if matches!(c, RouteClass::Footprint | RouteClass::Unclassified) { what } else { format!("{} ({what})", class_spec(c).label) }
+            };
+            let width = g.widths.iter().max_by_key(|(_, n)| **n).map(|(w, _)| *w as f32 / 10.0).unwrap_or(1.5);
+            let order = CLASSES.iter().position(|s| s.id == c).unwrap_or(CLASSES.len());
+            rows.push((order, usize::MAX - g.count, LegendEntry { label, color: g.color.clone(), width, is_fill: g.is_fill }));
+        }
+        rows.sort_by_key(|r| (r.0, r.1));
+        rows.into_iter().map(|r| r.2).collect()
     }
 
     /// Folders inside a layer with feature counts, in first-seen order.
@@ -374,7 +510,7 @@ impl FiberMapApp {
                 Page::Slide => "slide".into(),
                 Page::Letter => "letter".into(),
             },
-            legend: self.legend(),
+            legend: if self.legend_hidden { Vec::new() } else { self.legend() },
             meters_per_pixel: 0.0,
             png_width_px: 0,
             png_height_px: 0,
@@ -618,11 +754,17 @@ impl FiberMapApp {
                 }
             }
         }
-        self.selected = best.map(|(_, l, f, _)| (l, f));
-        if let Some((l, _)) = self.selected {
+        let sel = best.map(|(_, l, f, _)| (l, f));
+        if let Some((l, _)) = sel {
             self.active_layer = Some(l);
         }
-        self.map_dirty = true;
+        // Clicking empty map keeps a folder selection; clicking a feature replaces it.
+        if sel.is_some() {
+            self.select_feature(sel);
+        } else {
+            self.selected = None;
+            self.map_dirty = true;
+        }
     }
 
     // ---- task results ---------------------------------------------------

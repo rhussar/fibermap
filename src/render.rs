@@ -80,11 +80,13 @@ pub struct RenderOptions {
     pub basemap: Option<(Arc<Basemap>, basemap::Settings)>,
     /// Level-of-detail cache; `None` renders every vertex (exports).
     pub lod: Option<Arc<Scene>>,
+    /// Halo every feature of this (layer, folder).
+    pub highlight_folder: Option<(u64, String)>,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
-        RenderOptions { background: [0xee, 0xf1, 0xf5], selected: None, draw_ring: Vec::new(), scale: 1.0, basemap: None, lod: None }
+        RenderOptions { background: [0xee, 0xf1, 0xf5], selected: None, draw_ring: Vec::new(), scale: 1.0, basemap: None, lod: None, highlight_folder: None }
     }
 }
 
@@ -179,6 +181,37 @@ pub fn render(layers: &[&Layer], vp: &Viewport, width: u32, height: u32, opts: &
             None => bbox_visible(vp, c),
         }
     };
+
+    // Folder halo: a soft accent band under every feature in the selected folder.
+    if let Some((lid, folder)) = &opts.highlight_folder {
+        if let Some(l) = layers.iter().find(|l| l.id == *lid) {
+            paint.set_color(Color::from_rgba8(0x0f, 0x5f, 0xd7, 70));
+            for f in l.features.iter().filter(|f| &f.folder == folder && f.visible) {
+                match &f.geometry {
+                    Geometry::Point(c) => {
+                        let (x, y) = vp.to_screen(*c);
+                        if let Some(p) = PathBuilder::from_circle(x as f32, y as f32, 8.0 * opts.scale) {
+                            pm.fill_path(&p, &paint, FillRule::Winding, id, None);
+                        }
+                    }
+                    Geometry::Line(c) => {
+                        if !visible(f.id, c) {
+                            continue;
+                        }
+                        let c = lod(f.id, 0, c);
+                        if let Some(p) = path_of(&project(vp, &c, opts.scale), false) {
+                            pm.stroke_path(&p, &paint, &stroke((f.style.width + 6.0) * opts.scale), id, None);
+                        }
+                    }
+                    Geometry::Polygon(r) => {
+                        if let Some(p) = r.first().and_then(|ring| path_of(&project(vp, &lod(f.id, 0, ring), opts.scale), true)) {
+                            pm.stroke_path(&p, &paint, &stroke((f.style.width + 6.0) * opts.scale), id, None);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // Pass 1: polygons (fills then outlines), pass 2: lines, pass 3: points. Selection drawn first as a halo.
     if let Some((lid, fid)) = opts.selected {

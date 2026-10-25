@@ -18,6 +18,7 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     );
     ui.add_space(theme::GAP);
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        folder_card(app, ui);
         selected_card(app, ui);
         match app.tab {
             InspectorTab::Clean => clean_tab(app, ui),
@@ -26,6 +27,74 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
             InspectorTab::Export => export_tab(app, ui),
         }
     });
+}
+
+/// Acts on a whole KML folder chosen in the layers panel.
+fn folder_card(app: &mut FiberMapApp, ui: &mut egui::Ui) {
+    let Some((lid, folder)) = app.selected_folder.clone() else { return };
+    let Some(m) = app.folder_metrics(lid, &folder) else { return };
+    let short = folder.rsplit('/').next().unwrap_or(&folder).to_string();
+    let display = if short.is_empty() { "(no folder)".to_string() } else { short };
+    let shown = app.project.layer(lid).map(|l| l.features.iter().any(|f| f.folder == folder && f.visible)).unwrap_or(false);
+    let dominant = {
+        let mut counts: std::collections::HashMap<RouteClass, usize> = std::collections::HashMap::new();
+        if let Some(l) = app.project.layer(lid) {
+            for f in l.features.iter().filter(|f| f.folder == folder) {
+                *counts.entry(f.class).or_default() += 1;
+            }
+        }
+        counts.into_iter().max_by_key(|(_, n)| *n).map(|(c, _)| c).unwrap_or(RouteClass::Unclassified)
+    };
+    let mut new_class = dominant;
+    let (mut zoom, mut hide, mut delete, mut clear) = (false, false, false, false);
+    card(ui, true, |ui| {
+        ui.horizontal(|ui| {
+            ui.add(egui::Label::new(RichText::new(&display).strong()).truncate()).on_hover_text(format!("Folder: {folder}"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(ui, "×", "Clear selection  (Esc)").clicked() {
+                    clear = true;
+                }
+            });
+        });
+        let mut meta = format!("Folder · {} features", group(m.features));
+        if m.total_miles > 0.0 {
+            meta.push_str(&format!(" · {} mi", super::statusbar::fmt_miles(m.total_miles)));
+        }
+        if m.points > 0 {
+            meta.push_str(&format!(" · {} points", group(m.points)));
+        }
+        muted(ui, meta);
+        ui.add_space(4.0);
+        let opts: Vec<(RouteClass, &str)> = CLASSES.iter().map(|c| (c.id, c.label)).collect();
+        dropdown(ui, "folderclass", &mut new_class, &opts, "Set the route class of every feature in this folder");
+        ui.horizontal(|ui| {
+            if button(ui, "Zoom", "Zoom the map to this folder").clicked() {
+                zoom = true;
+            }
+            if button(ui, if shown { "Hide" } else { "Show" }, "Toggle this folder on the map").clicked() {
+                hide = true;
+            }
+            if danger_button(ui, "Delete folder", "Delete every feature in this folder. Undo with ⌘Z.").clicked() {
+                delete = true;
+            }
+        });
+    });
+    ui.add_space(theme::GAP);
+    if new_class != dominant {
+        app.folder_set_class(lid, &folder, new_class);
+    }
+    if zoom {
+        app.zoom_to(app.folder_bounds(lid, &folder));
+    }
+    if hide {
+        app.folder_set_visible(lid, &folder, !shown);
+    }
+    if delete {
+        app.confirm = Some(Confirm::DeleteFolder(lid, folder.clone()));
+    }
+    if clear {
+        app.select_folder(None);
+    }
 }
 
 fn selected_card(app: &mut FiberMapApp, ui: &mut egui::Ui) {
@@ -46,8 +115,7 @@ fn selected_card(app: &mut FiberMapApp, ui: &mut egui::Ui) {
             ui.add(egui::Label::new(RichText::new(if name.is_empty() { "(unnamed)" } else { &name }).strong()).truncate());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, "×", "Clear selection  (Esc)").clicked() {
-                    app.selected = None;
-                    app.map_dirty = true;
+                    app.select_feature(None);
                 }
             });
         });

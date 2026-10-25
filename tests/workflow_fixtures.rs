@@ -1,9 +1,10 @@
 //! Workflow fixtures from `scripts/gen_workflow_fixtures.py`. Skips any file that hasn't been generated.
+use fibermap_lib::app::{short_folder_names, FiberMapApp};
 use fibermap_lib::{geom, kml, model::*};
 use std::path::PathBuf;
 
 fn fixture(name: &str) -> Option<PathBuf> {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/workflow").join(name);
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/workflow").join(name);
     p.exists().then_some(p)
 }
 
@@ -70,4 +71,41 @@ fn stress_import() {
     let t = std::time::Instant::now();
     geom::cleanup(&mut fs, &geom::CleanupOptions::default());
     eprintln!("stress: {} features, {v} vertices, parse {:?}, cleanup {:?}", fs.len(), parse, t.elapsed());
+}
+
+fn app_with(name: &str) -> Option<FiberMapApp> {
+    let p = fixture(name)?;
+    let mut app = FiberMapApp::default();
+    let features = kml::import_path(&p).expect("import").features;
+    app.project.layers.push(Layer { id: 1, name: name.into(), source: name.into(), visible: true, features });
+    Some(app)
+}
+
+#[test]
+fn legend_rows_match_drawn_styles() {
+    // One competitive KMZ with an incumbent and six provider folders: one row per provider.
+    if let Some(app) = app_with("03_competitive_fcc_jun2026.kmz") {
+        let labels: Vec<String> = app.legend().into_iter().map(|e| e.label).collect();
+        eprintln!("{labels:?}");
+        assert_eq!(labels.len(), 7, "{labels:?}");
+        for p in ["Bluebonnet Fiber", "Brazos Valley Broadband", "Hill Country Telecom", "Piney Woods Fiber", "Gulf Coast Lightwave", "Red River Connect", "Meridian Telecom"] {
+            assert!(labels.iter().any(|l| l.starts_with(p)), "{p} missing from {labels:?}");
+        }
+    }
+    // Provider KMZ: the purple IRU is long haul but drawn differently, so it gets its own row.
+    if let Some(app) = app_with("01_bluebonnet_provider_raw.kmz") {
+        let legend = app.legend();
+        let labels: Vec<&str> = legend.iter().map(|e| e.label.as_str()).collect();
+        eprintln!("{labels:?}");
+        assert!(labels.contains(&"Long haul (BACKBONE / Long Haul)"), "{labels:?}");
+        assert!(labels.contains(&"Long haul (Intercity)"), "{labels:?}");
+        assert!(legend.iter().any(|e| e.label == "Long haul (Intercity)" && e.color.eq_ignore_ascii_case("#7c3aed")));
+        assert!(labels.contains(&"Planned"), "{labels:?}");
+    }
+}
+
+#[test]
+fn duplicate_folder_names_get_their_parent() {
+    let paths: Vec<String> = ["Doc/Metro Rings/DFW", "Doc/Copy of Metro Rings/DFW", "Doc/BACKBONE / Long Haul", "Doc/Metro Rings/Austin", ""].iter().map(|s| s.to_string()).collect();
+    assert_eq!(short_folder_names(&paths), ["Metro Rings › DFW", "Copy of Metro Rings › DFW", "BACKBONE / Long Haul", "Austin", ""]);
 }

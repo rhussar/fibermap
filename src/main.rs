@@ -42,6 +42,13 @@ impl eframe::App for Shell {
                     }
                     Ok("cleaned") => self.app.run_cleanup(&ctx),
                     Ok("market") => self.app.tab = fibermap_lib::app::InspectorTab::Market,
+                    Ok("folder") => {
+                        let pick = self.app.project.layers.last().and_then(|l| l.features.iter().find(|f| f.folder.contains("OSP")).map(|f| (l.id, f.folder.clone())));
+                        if let Some((lid, folder)) = pick {
+                            self.app.expanded_folders.insert((lid, folder.clone()));
+                            self.app.select_folder(Some((lid, folder)));
+                        }
+                    }
                     _ => {}
                 }
                 use fibermap_lib::basemap::Theme;

@@ -67,7 +67,7 @@ pub fn draw(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         vp.width *= ppp as f64;
         vp.height *= ppp as f64;
         vp.zoom += (ppp as f64).log2();
-        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: ppp, basemap: app.basemap_render(), lod: Some(app.scene.clone()) };
+        let opts = RenderOptions { background: theme::MAP_BG, selected: app.selected, draw_ring: app.draw_ring.clone(), scale: ppp, basemap: app.basemap_render(), lod: Some(app.scene.clone()), highlight_folder: app.selected_folder.clone() };
         app.tasks.render(ui.ctx().clone(), app.scene.clone(), vp, px_w as u32, px_h as u32, opts);
         REQUESTED.with(|r| r.set(Some(want)));
         app.map_dirty = false;
@@ -162,24 +162,42 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
         }
     });
 
-    // Legend (bottom-left), built from the styles actually drawn.
+    // Legend: built from the styles actually drawn; drag to move, × to hide.
     let legend = app.legend();
-    if !legend.is_empty() {
+    if !legend.is_empty() && !app.legend_hidden {
         let titled = !app.project.name.trim().is_empty();
-        let h = 22.0 + if titled { 24.0 } else { 0.0 } + legend.len() as f32 * 24.0;
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0 - h), Vec2::new(220.0, h))));
-        overlay(&mut child, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            if titled {
-                ui.add(egui::Label::new(RichText::new(&app.project.name).strong()).truncate());
-            }
-            for e in legend {
-                ui.horizontal(|ui| {
-                    swatch(ui, color_from_hex(&e.color), e.is_fill, e.width);
-                    ui.add(egui::Label::new(&e.label).truncate());
-                });
-            }
-        });
+        let mut hide = false;
+        egui::Area::new(egui::Id::unique("legend"))
+            .movable(true)
+            .constrain_to(rect.shrink(8.0))
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .default_pos(Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0))
+            .show(&ctx, |ui| {
+                ui.set_max_width(280.0);
+                overlay(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.horizontal(|ui| {
+                        let title = if titled { app.project.name.clone() } else { "Key".to_string() };
+                        ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icon_button(ui, "×", "Hide the key. Show it again from the Basemap menu.").clicked() {
+                                hide = true;
+                            }
+                        });
+                    });
+                    for e in legend {
+                        ui.horizontal(|ui| {
+                            swatch(ui, color_from_hex(&e.color), e.is_fill, e.width);
+                            ui.add(egui::Label::new(&e.label).truncate());
+                        });
+                    }
+                })
+            })
+            .response
+            .on_hover_text("Drag to move");
+        if hide {
+            app.legend_hidden = true;
+        }
     }
 
     // Scale bar (bottom-right).
@@ -280,6 +298,11 @@ fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
                 toggle(ui, &mut app.basemap_settings.rails, "Railroads", "Main-line railroads: common long-haul fiber rights-of-way");
                 toggle(ui, &mut app.basemap_settings.streets, "Streets", "Local streets where a street pack is installed (zoom 12+)");
             });
+            ui.separator();
+            let mut show_key = !app.legend_hidden;
+            if toggle(ui, &mut show_key, "Map key", "Show the legend on the map and in PDF exports").changed() {
+                app.legend_hidden = !show_key;
+            }
             ui.separator();
             if app.basemap_loading.is_some() {
                 muted(ui, "Loading basemap…");
