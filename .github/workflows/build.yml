@@ -21,8 +21,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --all-targets
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked --all-targets
+      - run: cargo test --locked --features devtools --no-run
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Supply chain audit
         run: |
           cargo install cargo-audit cargo-deny --locked
@@ -41,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
+      - run: bash scripts/build-release.sh
       - name: macOS app bundle + DMG
         if: runner.os == 'macOS'
         run: |
@@ -56,11 +57,13 @@ jobs:
           cargo wix --nocapture --output FiberMap.msi
           # Authenticode signing: add SIGNTOOL_CERT (base64 PFX) and SIGNTOOL_PASSWORD secrets, then:
           # signtool sign /f cert.pfx /p $env:SIGNTOOL_PASSWORD /tr http://timestamp.digicert.com /td sha256 /fd sha256 FiberMap.msi
-      - name: SBOM (CycloneDX)
+      - name: SBOM and checksums
         shell: bash
         run: |
           cargo install cargo-cyclonedx --locked
           cargo cyclonedx --format json
+          shasum -a 256 FiberMap.dmg FiberMap.msi target/release/fibermap target/release/fibermap.exe 2>/dev/null > SHA256SUMS || true
+          cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: fibermap-${{ matrix.os }}
@@ -70,6 +73,7 @@ jobs:
             target/release/fibermap
             target/release/fibermap.exe
             *.cdx.json
+            SHA256SUMS
           if-no-files-found: ignore
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -79,3 +83,5 @@ jobs:
           files: |
             FiberMap.dmg
             FiberMap.msi
+            SHA256SUMS
+            *.cdx.json

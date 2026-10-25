@@ -164,14 +164,18 @@ impl Basemap {
     /// Folders searched for `*.fmbasemap`, in order.
     pub fn search_dirs() -> Vec<PathBuf> {
         let mut dirs = Vec::new();
-        if let Some(d) = std::env::var_os("FIBERMAP_BASEMAP_DIR") {
-            dirs.push(PathBuf::from(d));
-        }
+        // Shipped builds look only next to the executable (and inside a macOS .app bundle).
         if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
             dirs.push(exe_dir.join("basemap"));
             dirs.push(exe_dir.join("../Resources/basemap")); // macOS .app bundle
         }
-        dirs.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/basemap")));
+        #[cfg(feature = "devtools")]
+        {
+            if let Some(d) = std::env::var_os("FIBERMAP_BASEMAP_DIR") {
+                dirs.insert(0, PathBuf::from(d));
+            }
+            dirs.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/basemap")));
+        }
         dirs
     }
 

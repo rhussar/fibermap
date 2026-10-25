@@ -1,4 +1,7 @@
 //! FiberMap core library: parsing, geometry, storage, export, rendering and the egui UI.
+//!
+//! The whole crate is `#![forbid(unsafe_code)]`: every byte of input handling is memory-safe Rust.
+#![forbid(unsafe_code)]
 
 pub mod app;
 pub mod basemap;

@@ -26,10 +26,11 @@ cargo test --all-targets       # unit tests + fixture end-to-end
 cargo build --release          # single binary in target/release/
 ```
 
-Screenshot mode for visual checks (used by me during development, handy in CI):
+Screenshot mode for visual checks exists only with the `devtools` feature; release builds do not
+contain it:
 
 ```bash
-FIBERMAP_SCREENSHOT=out.png FIBERMAP_OPEN=fixtures/sample_fiber.kmz FIBERMAP_SCENE=select cargo run
+FIBERMAP_SCREENSHOT=out.png FIBERMAP_OPEN=fixtures/sample_fiber.kmz FIBERMAP_SCENE=select cargo run --features devtools
 ```
 
 `FIBERMAP_SCENE` is one of `select`, `clean`, `cleaned`, `style`, `export`. `FIBERMAP_BASEMAP`
@@ -124,6 +125,12 @@ Reproduce with `FIBERMAP_BENCH=big.kmz cargo test --release --test bench -- --no
 - Project files open read-only with `trusted_schema=OFF`, `cell_size_check=ON`, `query_only=ON`.
 - Worker threads catch panics; a hostile file produces an error toast, never a crash.
 - `tests/hostile_input.rs`: property tests feeding random bytes and XML fragments to every parser.
+
+## Security review
+
+Start with [SECURITY.md](SECURITY.md) and run `scripts/it-review.sh`: it checks the dependency
+policy, known vulnerabilities, the per-target dependency inventory, the source for sockets or
+process spawning, runs the hostile-input tests, builds the SBOM and prints the release checksum.
 
 ## Security model (bank IT review)
 

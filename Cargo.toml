@@ -20,7 +20,7 @@ path = "src/main.rs"
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-env_logger = "0.11"
+env_logger = { version = "0.11", optional = true }
 quick-xml = "0.37"
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
 geo = "0.29"
@@ -35,6 +35,12 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 egui = "0.37"
 rfd = "0.17"
 tiny-skia = "0.12"
+
+[features]
+default = []
+# Developer aids that must never ship: screenshot harness, scripted scenes, env-var overrides,
+# stderr logging. Release builds (`cargo build --release`) leave all of it out of the binary.
+devtools = ["dep:env_logger"]
 
 [dev-dependencies]
 proptest = "1"
@@ -56,3 +62,4 @@ short_description = "Offline fiber-provider mapping for CIMs"
 [package.metadata.wix]
 name = "FiberMap"
 product-name = "FiberMap"
+eula = false
