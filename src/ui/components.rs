@@ -436,14 +436,14 @@ pub fn job_row(ui: &mut Ui, label: &str, stage: &str, fraction: Option<f32>, ela
 }
 
 /// One finished event in the activity log.
-pub fn log_row(ui: &mut Ui, kind: NoticeKind, text: &str, meta: &str) {
+pub fn log_row(ui: &mut Ui, kind: NoticeKind, text: &str, meta: &str, meta_tip: &str) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         dot(ui, notice_color(kind));
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.add(egui::Label::new(RichText::new(text).color(if kind == NoticeKind::Err { DANGER } else { TEXT })).wrap());
-            ui.label(RichText::new(meta).small().color(MUTED));
+            tip(ui.label(RichText::new(meta).small().color(MUTED)), meta_tip);
         });
     });
 }
@@ -580,4 +580,48 @@ pub fn dots_button(ui: &mut Ui, id: egui::Id, size: Vec2, tooltip: &str) -> Resp
         ui.painter().circle_filled(egui::pos2(c.x + dx, c.y), 1.6, color);
     }
     tip(resp, tooltip)
+}
+
+/// What the status-bar zoom control asked for.
+pub enum ZoomCmd {
+    In,
+    Out,
+    Fit,
+    /// Drag on the slider: the new zoom level.
+    Set(f64),
+}
+
+/// Excel-style zoom control for the status bar: Fit, −, slider, +, and the zoom as a percentage.
+pub fn zoom_bar(ui: &mut Ui, zoom: f64, range: std::ops::RangeInclusive<f64>, label: &str, can_fit: bool) -> Option<ZoomCmd> {
+    let mut cmd = None;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().interact_size.y = 18.0;
+        ui.spacing_mut().slider_width = 110.0;
+        // Right-to-left: the percentage sits at the end, as in Excel.
+        ui.add_sized(Vec2::new(52.0, 18.0), egui::Label::new(RichText::new(label).color(MUTED)))
+            .on_hover_text("Zoom, relative to the view that fits every layer (100%)");
+        if small_icon_button(ui, "+", "Zoom in  (scroll or pinch also works)").clicked() {
+            cmd = Some(ZoomCmd::In);
+        }
+        let mut z = zoom;
+        if tip(ui.add(egui::Slider::new(&mut z, range).show_value(false)), "Drag to zoom").changed() {
+            cmd = Some(ZoomCmd::Set(z));
+        }
+        if small_icon_button(ui, "−", "Zoom out").clicked() {
+            cmd = Some(ZoomCmd::Out);
+        }
+        ui.add_space(4.0);
+        let fit = ui.add_enabled(can_fit, egui::Button::new(RichText::new("Fit").size(12.0)).frame(false).min_size(Vec2::new(28.0, 18.0)));
+        if fit.on_hover_text("Fit every layer in the window").clicked() {
+            cmd = Some(ZoomCmd::Fit);
+        }
+    });
+    cmd
+}
+
+/// Compact frameless button for dense rows like the status bar.
+pub fn small_icon_button(ui: &mut Ui, icon: &str, tooltip: &str) -> Response {
+    let b = egui::Button::new(RichText::new(icon).size(14.0).color(TEXT)).frame(false).min_size(Vec2::new(18.0, 18.0));
+    tip(ui.add(b), tooltip)
 }

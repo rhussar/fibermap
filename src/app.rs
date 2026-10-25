@@ -152,6 +152,8 @@ pub struct FiberMapApp {
     /// Immutable copy of the layers for the render thread, rebuilt when `scene_stale`.
     pub scene: Arc<crate::render::Scene>,
     pub scene_stale: bool,
+    /// Footer totals for the current folder or feature selection, keyed by what is selected.
+    pub selection_metrics: Option<SelectionSummary>,
     pub undo: Vec<Step>,
     pub redo: Vec<Step>,
     pub folders_open: bool,
@@ -163,16 +165,22 @@ pub struct FiberMapApp {
     pub last_view_change: Instant,
     pub sidebar_collapsed: bool,
     pub inspector_collapsed: bool,
-    pub show_zoom_controls: bool,
     pub show_scale_bar: bool,
 }
 
 pub const UNDO_DEPTH: usize = 30;
 
+pub struct SelectionSummary {
+    key: String,
+    pub name: String,
+    pub metrics: Metrics,
+}
+
 /// One undoable edit: what it was called, when, and the project as it was before it.
 pub struct Step {
     pub label: String,
     pub at: Instant,
+    pub when: chrono::DateTime<chrono::Local>,
     pub project: Project,
 }
 
@@ -225,6 +233,7 @@ impl Default for FiberMapApp {
             basemap_job: None,
             scene: crate::render::Scene::new(Vec::new()),
             scene_stale: true,
+            selection_metrics: None,
             undo: Vec::new(),
             redo: Vec::new(),
             folders_open: true,
@@ -234,7 +243,6 @@ impl Default for FiberMapApp {
             last_view_change: Instant::now(),
             sidebar_collapsed: false,
             inspector_collapsed: false,
-            show_zoom_controls: true,
             show_scale_bar: true,
         }
     }
@@ -279,7 +287,7 @@ impl FiberMapApp {
 
     /// Snapshot the project so the next edit can be undone. Call before every destructive action.
     pub fn checkpoint(&mut self, label: impl Into<String>) {
-        self.undo.push(Step { label: label.into(), at: Instant::now(), project: self.project.clone() });
+        self.undo.push(Step { label: label.into(), at: Instant::now(), when: chrono::Local::now(), project: self.project.clone() });
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
         }
@@ -304,7 +312,7 @@ impl FiberMapApp {
         let s = self.undo.pop()?;
         let label = s.label.clone();
         let after = std::mem::replace(&mut self.project, s.project);
-        self.redo.push(Step { label: s.label, at: s.at, project: after });
+        self.redo.push(Step { label: s.label, at: s.at, when: s.when, project: after });
         Some(label)
     }
 
@@ -312,7 +320,7 @@ impl FiberMapApp {
         let s = self.redo.pop()?;
         let label = s.label.clone();
         let before = std::mem::replace(&mut self.project, s.project);
-        self.undo.push(Step { label: s.label, at: s.at, project: before });
+        self.undo.push(Step { label: s.label, at: s.at, when: s.when, project: before });
         Some(label)
     }
 
@@ -360,6 +368,7 @@ impl FiberMapApp {
 
     /// Call after any edit to features: refreshes metrics and the map.
     pub fn changed(&mut self) {
+        self.selection_metrics = None;
         self.dirty = true;
         self.map_dirty = true;
         self.scene_stale = true;
@@ -414,6 +423,27 @@ impl FiberMapApp {
     pub fn feature_bounds(&self, layer_id: u64, fid: u64) -> Option<[f64; 4]> {
         let l = self.project.layer(layer_id)?;
         crate::model_iter::bounds(l.features.iter().filter(|f| f.id == fid).map(|f| &f.geometry))
+    }
+
+    /// Name and metrics of the selected feature or folder (a feature wins), cached until the
+    /// selection or the data changes. `None` when nothing is selected.
+    pub fn selection_summary(&mut self) -> Option<&SelectionSummary> {
+        let key = match (&self.selected, &self.selected_folder) {
+            (Some((l, f)), _) => format!("f{l}/{f}"),
+            (None, Some((l, folder))) => format!("d{l}/{folder}"),
+            (None, None) => return None,
+        };
+        if self.selection_metrics.as_ref().map(|s| &s.key) != Some(&key) {
+            let (name, metrics) = if let Some(f) = self.selected_feature() {
+                (f.name.clone(), geom::metrics(std::slice::from_ref(f)))
+            } else {
+                let (lid, folder) = self.selected_folder.clone()?;
+                let name = folder_segments(&folder).last().map(|s| s.to_string()).unwrap_or_default();
+                (name, self.folder_metrics(lid, &folder)?)
+            };
+            self.selection_metrics = Some(SelectionSummary { key, name, metrics });
+        }
+        self.selection_metrics.as_ref()
     }
 
     pub fn metrics_for(&self, layer: u64) -> Option<&Metrics> {

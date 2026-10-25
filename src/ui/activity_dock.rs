@@ -2,7 +2,7 @@
 
 use super::components::*;
 use super::theme;
-use crate::activity::{fmt_age, fmt_duration, DockView};
+use crate::activity::{fmt_age, fmt_clock, fmt_duration, DockView, FRESH};
 use crate::app::{FiberMapApp, UNDO_DEPTH};
 use egui::RichText;
 
@@ -62,7 +62,8 @@ fn header(app: &mut FiberMapApp, ui: &mut egui::Ui) {
             let pct = j.progress.fraction().map(|f| format!(" {:.0}%", f * 100.0)).unwrap_or_default();
             (theme::ACCENT, format!("{}{pct}", j.label.trim_end_matches('…')), fmt_duration(j.started.elapsed()))
         } else if let Some(e) = latest {
-            (notice_color(e.kind), e.text.clone(), fmt_age(e.at.elapsed()))
+            let age = e.at.elapsed();
+            (notice_color(e.kind), e.text.clone(), if age < FRESH { fmt_age(age) } else { String::new() })
         } else {
             (theme::BORDER, "Idle".to_string(), String::new())
         };
@@ -121,8 +122,11 @@ fn activity_list(app: &mut FiberMapApp, ui: &mut egui::Ui) {
         muted(ui, "Nothing yet. Imports, cleanups and exports show up here.");
     }
     for e in entries {
-        let meta = fmt_age(e.at.elapsed());
-        log_row(ui, e.kind, &e.text, &meta);
+        let hover = match e.took {
+            Some(d) => format!("{} · took {}", fmt_age(e.at.elapsed()), fmt_duration(d)),
+            None => fmt_age(e.at.elapsed()),
+        };
+        log_row(ui, e.kind, &e.text, &fmt_clock(&e.when), &hover);
     }
 }
 
@@ -137,15 +141,16 @@ fn history_list(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     let (u, r) = (app.undo.len(), app.redo.len());
     // Newest first: undone edits (furthest future at the top), then done edits, then the starting state.
     for (j, s) in app.redo.iter().enumerate() {
-        let tip = "Redo up to here";
-        if history_row(ui, &capitalize(&s.label), &fmt_age(s.at.elapsed()), HistoryState::Undone, tip).clicked() {
+        let tip = format!("Redo up to here · {}", fmt_age(s.at.elapsed()));
+        if history_row(ui, &capitalize(&s.label), &fmt_clock(&s.when), HistoryState::Undone, &tip).clicked() {
             jump = Some((r - j) as isize);
         }
     }
     for (i, s) in app.undo.iter().enumerate().rev() {
         let current = i + 1 == u;
         let (state, tip) = if current { (HistoryState::Current, "The map as it is now") } else { (HistoryState::Done, "Undo back to here") };
-        if history_row(ui, &capitalize(&s.label), &fmt_age(s.at.elapsed()), state, tip).clicked() && !current {
+        let tip = format!("{tip} · {}", fmt_age(s.at.elapsed()));
+        if history_row(ui, &capitalize(&s.label), &fmt_clock(&s.when), state, &tip).clicked() && !current {
             jump = Some(-((u - 1 - i) as isize));
         }
     }

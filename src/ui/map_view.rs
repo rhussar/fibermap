@@ -155,28 +155,6 @@ fn overlays(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
     let ctx = ui.ctx().clone();
     place_labels(app, ui, rect);
     basemap_switcher(app, ui, rect);
-    // Zoom controls (top-left): a narrow, centered column.
-    if app.show_zoom_controls {
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.min + Vec2::splat(12.0), Vec2::new(40.0, 110.0))));
-        overlay_tight(&mut child, |ui| {
-            ui.set_width(28.0);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.vertical_centered(|ui| {
-                if icon_button(ui, "+", "Zoom in  (scroll or pinch also works)").clicked() {
-                    app.viewport.zoom_at(app.viewport.width / 2.0, app.viewport.height / 2.0, 1.0);
-                    app.map_dirty = true;
-                }
-                if icon_button(ui, "−", "Zoom out").clicked() {
-                    app.viewport.zoom_at(app.viewport.width / 2.0, app.viewport.height / 2.0, -1.0);
-                    app.map_dirty = true;
-                }
-                ui.separator();
-                if icon_button(ui, "Fit", "Fit every visible layer in the window").clicked() {
-                    app.zoom_to(app.all_bounds());
-                }
-            });
-        });
-    }
 
     // Key: built from the styles actually drawn. Drag to move; − hides it (bring it back from the
     // map's ••• menu).
@@ -332,7 +310,6 @@ fn basemap_switcher(app: &mut FiberMapApp, ui: &mut egui::Ui, rect: Rect) {
             });
             ui.separator();
             ui.label(RichText::new("Show / hide").strong());
-            toggle(ui, &mut app.show_zoom_controls, "Zoom controls", "The + − Fit buttons");
             let mut show_key = !app.legend_hidden;
             if toggle(ui, &mut show_key, "Key", "The map key").changed() {
                 app.legend_hidden = !show_key;

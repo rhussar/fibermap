@@ -68,6 +68,8 @@ pub struct Entry {
     pub kind: NoticeKind,
     pub text: String,
     pub at: Instant,
+    /// Wall-clock time, for the log ("2:41 PM").
+    pub when: chrono::DateTime<chrono::Local>,
     pub took: Option<Duration>,
 }
 
@@ -109,7 +111,7 @@ impl Activity {
         if kind == NoticeKind::Err && !self.open {
             self.unseen_errors += 1;
         }
-        self.log.push_front(Entry { kind, text: text.into(), at: Instant::now(), took: self.took.take() });
+        self.log.push_front(Entry { kind, text: text.into(), at: Instant::now(), when: chrono::Local::now(), took: self.took.take() });
         self.log.truncate(LOG_LEN);
     }
 
@@ -146,6 +148,14 @@ pub fn fmt_duration(d: Duration) -> String {
         format!("{}m {:02}s", s as u64 / 60, s as u64 % 60)
     }
 }
+
+/// "2:41 PM".
+pub fn fmt_clock(t: &chrono::DateTime<chrono::Local>) -> String {
+    t.format("%-I:%M %p").to_string()
+}
+
+/// Shown next to the latest event only while it is fresh; after that the time is noise.
+pub const FRESH: Duration = Duration::from_secs(60);
 
 /// "just now", "42s ago", "5m ago", "2h ago".
 pub fn fmt_age(d: Duration) -> String {
@@ -215,5 +225,8 @@ mod tests {
         assert_eq!(fmt_duration(Duration::from_secs(185)), "3m 05s");
         assert_eq!(fmt_age(Duration::from_secs(2)), "just now");
         assert_eq!(fmt_age(Duration::from_secs(300)), "5m ago");
+        use chrono::TimeZone;
+        let t = chrono::Local.with_ymd_and_hms(2026, 10, 25, 14, 41, 9).unwrap();
+        assert_eq!(fmt_clock(&t), "2:41 PM");
     }
 }
