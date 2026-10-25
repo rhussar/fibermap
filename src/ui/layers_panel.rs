@@ -157,7 +157,7 @@ fn layer_card(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     }
 }
 
-/// KML folders inside the active layer, as plain rows: chevron (expand), eye (show/hide), name,
+/// KML folders inside the active layer, as plain rows: chevron (expand), checkbox (show/hide), name,
 /// count. Click a name to select the folder; the inspector then acts on all of it.
 fn folders(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
     let list = app.folders(id);
@@ -199,8 +199,9 @@ fn folders(app: &mut FiberMapApp, ui: &mut egui::Ui, id: u64) {
         if chevron(&mut row, expanded, "Show the features in this folder") {
             toggle_expand = Some(folder.clone());
         }
-        if eye_button(&mut row, *shown, if *shown { "Hide this folder" } else { "Show this folder" }) {
-            set_visible = Some((folder.clone(), !*shown));
+        let mut v = *shown;
+        if row.checkbox(&mut v, "").on_hover_text(if *shown { "Hide this folder" } else { "Show this folder" }).changed() {
+            set_visible = Some((folder.clone(), v));
         }
         row.add_space(4.0);
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |row| {
