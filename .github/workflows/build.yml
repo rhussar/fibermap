@@ -78,7 +78,10 @@ jobs:
           cargo install cargo-cyclonedx --locked
           cargo cyclonedx --format json
           # sha256sum on Windows (Git Bash) and Linux, shasum on macOS; list only files this runner built.
-          files=$(ls FiberMap.dmg FiberMap.msi target/release/fibermap target/release/fibermap.exe 2>/dev/null)
+          files=""
+          for f in FiberMap.dmg FiberMap.msi target/release/fibermap target/release/fibermap.exe; do
+            [ -f "$f" ] && files="$files $f"
+          done
           if command -v sha256sum >/dev/null; then sha256sum $files > SHA256SUMS; else shasum -a 256 $files > SHA256SUMS; fi
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
