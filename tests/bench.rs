@@ -18,13 +18,26 @@ fn bench_big_kmz() {
     println!("metrics {:?} ({:.0} mi)", t.elapsed(), m.total_miles);
     let layer = Layer { id: 1, name: "big".into(), source: "big.kmz".into(), visible: true, features: features.clone() };
     let mut vp = Viewport { width: 1440.0, height: 900.0, ..Default::default() };
-    vp.fit_bounds(fibermap_lib::model_iter::bounds(layer.features.iter().map(|f| &f.geometry)).unwrap(), 40.0);
+    vp.fit_bounds(fibermap_lib::model_iter::bounds(layer.features.iter().map(|f| &*f.geometry)).unwrap(), 40.0);
     let t = Instant::now();
     let scene = render::Scene::new(vec![layer.clone()]);
     println!("scene build {:?}", t.elapsed());
     let t = Instant::now();
     let scene = render::Scene::rebuild(vec![layer.clone()], Some(&scene));
     println!("scene rebuild (style only) {:?}", t.elapsed());
+    // The UI thread's style/visibility path (`FiberMapApp::refresh_scene`): snapshot the layers,
+    // then rebuild on a worker. Geometry is behind `Arc`, so the snapshot copies pointers only.
+    let t = Instant::now();
+    let snapshot = vec![layer.clone()];
+    let clone = t.elapsed();
+    let shared = snapshot[0].features.iter().zip(&layer.features).all(|(a, b)| std::sync::Arc::ptr_eq(&a.geometry, &b.geometry));
+    let t = Instant::now();
+    let scene = render::Scene::rebuild(snapshot, Some(&scene));
+    println!("style-only refresh: layers clone {:?} (geometry shared: {shared}) + scene rebuild {:?}", clone, t.elapsed());
+    let t = Instant::now();
+    let undo_snapshot = layer.clone();
+    println!("undo checkpoint clone {:?}", t.elapsed());
+    drop(undo_snapshot);
     let dense = [-96.8, 32.8];
     for z in [0.0, 2.0, 4.0, 6.0, 8.0, 10.0] {
         let mut v = vp; v.zoom += z;

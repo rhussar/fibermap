@@ -139,6 +139,9 @@ pub struct FiberMapApp {
     pub rule_class: RouteClass,
     pub rename_text: String,
     pub metrics: HashMap<u64, Metrics>,
+    /// Folder counts per layer for the layers panel, rebuilt lazily after `changed` / `view_changed`
+    /// so a frame never walks every feature of a big layer.
+    folder_cache: HashMap<u64, Vec<FolderInfo>>,
     pub cursor: Option<Coord>,
     pub confirm: Option<Confirm>,
     pub renaming_layer: Option<(u64, String)>,
@@ -169,6 +172,27 @@ pub struct FiberMapApp {
 }
 
 pub const UNDO_DEPTH: usize = 30;
+
+/// One KML folder in a layer: (path, feature count, visible count, any visible).
+pub type FolderInfo = (String, usize, usize, bool);
+
+/// Folder counts of a layer in first-seen order. Borrows the folder names, so the only
+/// allocations are one `String` per distinct folder.
+fn folder_counts(l: &Layer) -> Vec<FolderInfo> {
+    let mut order: Vec<&str> = Vec::new();
+    let mut info: HashMap<&str, (usize, usize)> = HashMap::new(); // (count, visible count)
+    for f in &l.features {
+        let e = info.entry(&*f.folder).or_insert_with(|| {
+            order.push(&*f.folder);
+            (0, 0)
+        });
+        e.0 += 1;
+        if f.visible {
+            e.1 += 1;
+        }
+    }
+    order.into_iter().map(|k| { let (n, v) = info[k]; (k.to_string(), n, v, v > 0) }).collect()
+}
 
 pub struct SelectionSummary {
     key: String,
@@ -223,6 +247,7 @@ impl Default for FiberMapApp {
             rule_class: RouteClass::Metro,
             rename_text: String::new(),
             metrics: HashMap::new(),
+            folder_cache: HashMap::new(),
             cursor: None,
             confirm: None,
             renaming_layer: None,
@@ -343,6 +368,7 @@ impl FiberMapApp {
 
     /// Visibility or style changed but geometry did not: re-render without recomputing metrics.
     pub fn view_changed(&mut self) {
+        self.folder_cache.clear();
         self.dirty = true;
         self.map_dirty = true;
         self.scene_stale = true;
@@ -369,6 +395,7 @@ impl FiberMapApp {
     /// Call after any edit to features: refreshes metrics and the map.
     pub fn changed(&mut self) {
         self.selection_metrics = None;
+        self.folder_cache.clear();
         self.dirty = true;
         self.map_dirty = true;
         self.scene_stale = true;
@@ -411,7 +438,7 @@ impl FiberMapApp {
 
     pub fn folder_bounds(&self, layer_id: u64, folder: &str) -> Option<[f64; 4]> {
         let l = self.project.layer(layer_id)?;
-        crate::model_iter::bounds(l.features.iter().filter(|f| folder_matches(&f.folder, folder)).map(|f| &f.geometry))
+        crate::model_iter::bounds(l.features.iter().filter(|f| folder_matches(&f.folder, folder)).map(|f| &*f.geometry))
     }
 
     pub fn folder_metrics(&self, layer_id: u64, folder: &str) -> Option<Metrics> {
@@ -422,7 +449,7 @@ impl FiberMapApp {
 
     pub fn feature_bounds(&self, layer_id: u64, fid: u64) -> Option<[f64; 4]> {
         let l = self.project.layer(layer_id)?;
-        crate::model_iter::bounds(l.features.iter().filter(|f| f.id == fid).map(|f| &f.geometry))
+        crate::model_iter::bounds(l.features.iter().filter(|f| f.id == fid).map(|f| &*f.geometry))
     }
 
     /// Name and metrics of the selected feature or folder (a feature wins), cached until the
@@ -435,7 +462,7 @@ impl FiberMapApp {
         };
         if self.selection_metrics.as_ref().map(|s| &s.key) != Some(&key) {
             let (name, metrics) = if let Some(f) = self.selected_feature() {
-                (f.name.clone(), geom::metrics(std::slice::from_ref(f)))
+                (f.name.to_string(), geom::metrics(std::slice::from_ref(f)))
             } else {
                 let (lid, folder) = self.selected_folder.clone()?;
                 let name = folder_segments(&folder).last().map(|s| s.to_string()).unwrap_or_default();
@@ -455,11 +482,11 @@ impl FiberMapApp {
     }
 
     pub fn layer_bounds(&self, id: u64) -> Option<[f64; 4]> {
-        self.project.layer(id).and_then(|l| crate::model_iter::bounds(l.features.iter().map(|f| &f.geometry)))
+        self.project.layer(id).and_then(|l| crate::model_iter::bounds(l.features.iter().map(|f| &*f.geometry)))
     }
 
     pub fn all_bounds(&self) -> Option<[f64; 4]> {
-        crate::model_iter::bounds(self.project.layers.iter().flat_map(|l| l.features.iter().map(|f| &f.geometry)))
+        crate::model_iter::bounds(self.project.layers.iter().flat_map(|l| l.features.iter().map(|f| &*f.geometry)))
     }
 
     pub fn zoom_to(&mut self, b: Option<[f64; 4]>) {
@@ -506,7 +533,7 @@ impl FiberMapApp {
         let mut index: HashMap<(String, bool), usize> = HashMap::new();
         for l in &visible {
             for f in l.features.iter().filter(|f| f.visible) {
-                let is_fill = matches!(f.geometry, Geometry::Polygon(_));
+                let is_fill = matches!(*f.geometry, Geometry::Polygon(_));
                 let color = if is_fill { f.style.fill.clone() } else { f.style.stroke.clone() };
                 let i = *index.entry((color.to_ascii_lowercase(), is_fill)).or_insert_with(|| {
                     groups.push(Group { color, is_fill, count: 0, widths: HashMap::new(), classes: HashMap::new(), layers: Vec::new(), folders: Vec::new() });
@@ -519,8 +546,8 @@ impl FiberMapApp {
                 if !g.layers.contains(&l.id) {
                     g.layers.push(l.id);
                 }
-                if !g.folders.contains(&f.folder) {
-                    g.folders.push(f.folder.clone());
+                if !g.folders.iter().any(|x| **x == *f.folder) {
+                    g.folders.push(f.folder.to_string());
                 }
             }
         }
@@ -563,22 +590,15 @@ impl FiberMapApp {
         rows.into_iter().map(|r| r.2).collect()
     }
 
-    /// Folders inside a layer with feature counts, in first-seen order.
-    pub fn folders(&self, layer_id: u64) -> Vec<(String, usize, usize, bool)> {
-        let Some(l) = self.project.layer(layer_id) else { return Vec::new() };
-        let mut order: Vec<String> = Vec::new();
-        let mut info: HashMap<String, (usize, usize, bool)> = HashMap::new(); // (count, visible count, any_line)
-        for f in &l.features {
-            if !info.contains_key(&f.folder) {
-                order.push(f.folder.clone());
-            }
-            let e = info.entry(f.folder.clone()).or_default();
-            e.0 += 1;
-            if f.visible {
-                e.1 += 1;
-            }
+    /// Folders inside a layer with feature counts, in first-seen order. Cached until the next
+    /// `changed` or `view_changed`.
+    pub fn folders(&mut self, layer_id: u64) -> Vec<FolderInfo> {
+        if let Some(cached) = self.folder_cache.get(&layer_id) {
+            return cached.clone();
         }
-        order.into_iter().map(|k| { let (n, v, _) = info[&k]; (k, n, v, v > 0) }).collect()
+        let list = self.project.layer(layer_id).map(folder_counts).unwrap_or_default();
+        self.folder_cache.insert(layer_id, list.clone());
+        list
     }
 
     pub fn folder_set_visible(&mut self, layer_id: u64, folder: &str, visible: bool) {
@@ -703,7 +723,7 @@ impl FiberMapApp {
         if let Some(l) = self.project.layer_mut(id) {
             for f in l.features.iter_mut() {
                 let s = class_spec(f.class);
-                f.style = Style { stroke: s.color.into(), width: s.width, fill: s.color.into(), fill_opacity: if f.class == RouteClass::Footprint { 0.3 } else { 0.25 } };
+                f.style = Style { stroke: s.color.into(), width: s.width, fill: s.color.into(), fill_opacity: if f.class == RouteClass::Footprint { 0.3 } else { 0.25 } }.into();
             }
         }
         self.project.log(format!("applied class palette to layer {id}"));
@@ -715,12 +735,16 @@ impl FiberMapApp {
         let Some(id) = self.active_layer else { return };
         if let Some(l) = self.project.layer_mut(id) {
             for f in l.features.iter_mut().filter(|f| f.class == cls) {
+                if stroke.is_none() && width.is_none() {
+                    continue;
+                }
+                let st = f.style_mut();
                 if let Some(s) = &stroke {
-                    f.style.stroke = s.clone();
-                    f.style.fill = s.clone();
+                    st.stroke = s.clone();
+                    st.fill = s.clone();
                 }
                 if let Some(w) = width {
-                    f.style.width = w;
+                    st.width = w;
                 }
             }
         }
@@ -748,11 +772,11 @@ impl FiberMapApp {
             visible: true,
             features: vec![crate::model::Feature {
                 id: fid,
-                name: format!("{src} footprint"),
-                folder: String::new(),
+                name: format!("{src} footprint").into(),
+                folder: "".into(),
                 class: RouteClass::Footprint,
-                geometry,
-                style: Style { stroke: color.clone(), width: 1.5, fill: color, fill_opacity: 0.3 },
+                geometry: geometry.into(),
+                style: Style { stroke: color.clone(), width: 1.5, fill: color, fill_opacity: 0.3 }.into(),
                 visible: true,
             }],
         });
@@ -797,7 +821,7 @@ impl FiberMapApp {
         let mut n = 0;
         if let Some(l) = self.project.layer_mut(lid) {
             let before = l.features.len();
-            l.features.retain(|f| f.name != name);
+            l.features.retain(|f| &*f.name != name);
             n = before - l.features.len();
         }
         self.project.log(format!("deleted {n} features named '{name}'"));
@@ -823,7 +847,7 @@ impl FiberMapApp {
         }
         self.checkpoint("rename feature");
         if let Some(f) = self.project.layer_mut(lid).and_then(|l| l.features.iter_mut().find(|f| f.id == fid)) {
-            f.name = name;
+            f.name = name.into();
         }
         self.rename_text.clear();
         self.changed();
@@ -895,7 +919,7 @@ impl FiberMapApp {
         for (l, f) in iter {
             if l.visible && f.visible {
                 if let Some(d) = crate::render::hit_distance(&self.viewport, &f.geometry, sx, sy, 7.0) {
-                    let poly = matches!(f.geometry, Geometry::Polygon(_));
+                    let poly = matches!(*f.geometry, Geometry::Polygon(_));
                     let better = match best {
                         None => true,
                         Some((bd, _, _, bpoly)) => (bpoly && !poly) || (bpoly == poly && d < bd),
@@ -968,7 +992,7 @@ impl FiberMapApp {
                     if let Some(&last) = new_ids.last() {
                         self.active_layer = Some(last);
                         self.changed();
-                        let b = crate::model_iter::bounds(self.project.layers.iter().filter(|l| new_ids.contains(&l.id)).flat_map(|l| l.features.iter().map(|f| &f.geometry)));
+                        let b = crate::model_iter::bounds(self.project.layers.iter().filter(|l| new_ids.contains(&l.id)).flat_map(|l| l.features.iter().map(|f| &*f.geometry)));
                         self.zoom_to(b);
                     }
                     if !errors.is_empty() {

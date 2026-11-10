@@ -128,7 +128,7 @@ fn fingerprint(layers: &[Layer]) -> Vec<u64> {
                 h = h.wrapping_mul(0x0000_0100_0000_01b3);
             };
             mix(f.id);
-            match &f.geometry {
+            match &*f.geometry {
                 Geometry::Point(c) => {
                     mix(1);
                     mix(c[0].to_bits());
@@ -260,7 +260,7 @@ fn analyze(feats: &[&Geometry], bbox: &mut [Option<[f64; 4]>], imp: &mut [f32]) 
 
 impl Spatial {
     fn build(layers: &[Layer]) -> Spatial {
-        let feats: Vec<&Geometry> = layers.iter().flat_map(|l| l.features.iter().map(|f| &f.geometry)).collect();
+        let feats: Vec<&Geometry> = layers.iter().flat_map(|l| l.features.iter().map(|f| &*f.geometry)).collect();
         let n = feats.len();
         let mut imp_off: Vec<u32> = Vec::with_capacity(n + 1);
         let mut total = 0usize;
@@ -438,7 +438,7 @@ impl Scene {
         for (li, l) in layers.iter().enumerate() {
             layer_start.push(styles.len() as u32);
             for f in &l.features {
-                styles.push(FeatStyle { stroke: rgba(&f.style.stroke, 1.0), fill: rgba(&f.style.fill, f.style.fill_opacity), width: f.style.width, visible: f.visible, point: matches!(f.geometry, Geometry::Point(_)), layer: li as u32 });
+                styles.push(FeatStyle { stroke: rgba(&f.style.stroke, 1.0), fill: rgba(&f.style.fill, f.style.fill_opacity), width: f.style.width, visible: f.visible, point: matches!(*f.geometry, Geometry::Point(_)), layer: li as u32 });
             }
         }
         layer_start.push(styles.len() as u32);
@@ -724,7 +724,7 @@ pub fn render(scene: &Scene, vp: &Viewport, width: u32, height: u32, opts: &Rend
                     continue;
                 }
                 let width_px = (f.style.width + 6.0) * scale;
-                match &f.geometry {
+                match &*f.geometry {
                     Geometry::Point(c) => {
                         let (x, y) = proj.project(*c);
                         if let Some(p) = PathBuilder::from_circle(x as f32, y as f32, 8.0 * scale) {
@@ -761,7 +761,7 @@ pub fn render(scene: &Scene, vp: &Viewport, width: u32, height: u32, opts: &Rend
             let f = scene.feature(i);
             paint.set_color(Color::from_rgba8(0x11, 0x18, 0x27, 90));
             let width_px = (f.style.width + 7.0) * scale;
-            match &f.geometry {
+            match &*f.geometry {
                 Geometry::Point(c) => {
                     let (x, y) = proj.project(*c);
                     if let Some(p) = PathBuilder::from_circle(x as f32, y as f32, 10.0 * scale) {
@@ -798,7 +798,7 @@ pub fn render(scene: &Scene, vp: &Viewport, width: u32, height: u32, opts: &Rend
     let mut batch = StrokeBatch { key: ([0; 4], 0), pb: PathBuilder::new(), n: 0 };
     for &i in &drawn {
         let f = scene.feature(i);
-        let Geometry::Polygon(rings) = &f.geometry else { continue };
+        let Geometry::Polygon(rings) = &*f.geometry else { continue };
         let st = scene.styles[i as usize];
         let width_px = st.width * scale;
         let mut pb = PathBuilder::new();
@@ -834,7 +834,7 @@ pub fn render(scene: &Scene, vp: &Viewport, width: u32, height: u32, opts: &Rend
     // Pass 2: lines, batched by style.
     for &i in &drawn {
         let f = scene.feature(i);
-        let Geometry::Line(c) = &f.geometry else { continue };
+        let Geometry::Line(c) = &*f.geometry else { continue };
         let st = scene.styles[i as usize];
         let width_px = st.width * scale;
         batch.begin(&mut pm, &mut paint, (st.stroke, (width_px * 100.0) as u32));
@@ -859,7 +859,7 @@ pub fn render(scene: &Scene, vp: &Viewport, width: u32, height: u32, opts: &Rend
     };
     for &i in &drawn {
         let f = scene.feature(i);
-        let Geometry::Point(c) = &f.geometry else { continue };
+        let Geometry::Point(c) = &*f.geometry else { continue };
         let st = scene.styles[i as usize];
         let (x, y) = proj.project(*c);
         if x < -10.0 || y < -10.0 || x > w + 10.0 || y > h + 10.0 {
@@ -1046,7 +1046,7 @@ mod tests {
     use crate::model::*;
 
     fn line(id: u64, c: Vec<Coord>) -> Feature {
-        Feature { id, name: "r".into(), folder: "".into(), class: RouteClass::Metro, geometry: Geometry::Line(c), style: Style::default(), visible: true }
+        Feature { id, name: "r".into(), folder: "".into(), class: RouteClass::Metro, geometry: Geometry::Line(c).into(), style: Style::default().into(), visible: true }
     }
 
     fn big_layer() -> Layer {
@@ -1058,8 +1058,8 @@ mod tests {
         // A long wiggly route, so thinning and band clipping are exercised.
         let wiggle: Vec<Coord> = (0..2000).map(|i| [-97.5 + i as f64 * 0.001, 32.2 + 0.0004 * (i as f64 * 0.3).sin()]).collect();
         features.push(line(50, wiggle));
-        features.push(Feature { id: 99, name: "p".into(), folder: "".into(), class: RouteClass::Footprint, geometry: Geometry::Polygon(vec![vec![[-97.5, 31.5], [-95.5, 31.5], [-95.5, 33.5], [-97.5, 31.5]]]), style: Style::default(), visible: true });
-        features.push(Feature { id: 100, name: "pt".into(), folder: "".into(), class: RouteClass::Metro, geometry: Geometry::Point([-96.6, 32.6]), style: Style::default(), visible: true });
+        features.push(Feature { id: 99, name: "p".into(), folder: "".into(), class: RouteClass::Footprint, geometry: Geometry::Polygon(vec![vec![[-97.5, 31.5], [-95.5, 31.5], [-95.5, 33.5], [-97.5, 31.5]]]).into(), style: Style::default().into(), visible: true });
+        features.push(Feature { id: 100, name: "pt".into(), folder: "".into(), class: RouteClass::Metro, geometry: Geometry::Point([-96.6, 32.6]).into(), style: Style::default().into(), visible: true });
         Layer { id: 1, name: "l".into(), source: "".into(), visible: true, features }
     }
 
@@ -1087,7 +1087,7 @@ mod tests {
             visible: true,
             features: vec![
                 line(2, vec![[-97.0, 32.0], [-96.0, 33.0]]),
-                Feature { id: 3, name: "b".into(), folder: "".into(), class: RouteClass::Footprint, geometry: Geometry::Polygon(vec![vec![[-97.5, 31.5], [-95.5, 31.5], [-95.5, 33.5], [-97.5, 31.5]]]), style: Style::default(), visible: true },
+                Feature { id: 3, name: "b".into(), folder: "".into(), class: RouteClass::Footprint, geometry: Geometry::Polygon(vec![vec![[-97.5, 31.5], [-95.5, 31.5], [-95.5, 33.5], [-97.5, 31.5]]]).into(), style: Style::default().into(), visible: true },
             ],
         };
         let mut vp = Viewport { width: 400.0, height: 300.0, ..Default::default() };
@@ -1159,13 +1159,13 @@ mod tests {
     fn rebuild_reuses_geometry_when_only_style_changes() {
         let mut l = big_layer();
         let a = Scene::new(vec![l.clone()]);
-        l.features[0].style.stroke = "#00ff00".into();
+        l.features[0].style_mut().stroke = "#00ff00".into();
         l.features[1].visible = false;
         let b = Scene::rebuild(vec![l.clone()], Some(&a));
         assert!(Arc::ptr_eq(&a.spatial, &b.spatial));
         assert_eq!(b.styles[0].stroke, [0, 255, 0, 255]);
         assert!(!b.styles[1].visible);
-        if let Geometry::Line(c) = &mut l.features[2].geometry {
+        if let Geometry::Line(c) = l.features[2].geometry_mut() {
             c.push([-90.0, 30.0]);
         }
         let c = Scene::rebuild(vec![l], Some(&b));
@@ -1175,7 +1175,7 @@ mod tests {
     #[test]
     fn stray_point_does_not_flatten_the_grid() {
         let mut l = big_layer();
-        l.features.push(Feature { id: 500, name: "null island".into(), folder: "".into(), class: RouteClass::Metro, geometry: Geometry::Point([0.0, 0.0]), style: Style::default(), visible: true });
+        l.features.push(Feature { id: 500, name: "null island".into(), folder: "".into(), class: RouteClass::Metro, geometry: Geometry::Point([0.0, 0.0]).into(), style: Style::default().into(), visible: true });
         let scene = Scene::new(vec![l]);
         let g = &scene.spatial.grid;
         // Cells stay the size of the Texas data, not a quarter of the planet.
@@ -1196,9 +1196,9 @@ mod tests {
                 line(1, vec![]),
                 line(2, vec![[-97.0, 32.0]]),
                 line(3, vec![[-97.0, 32.0], [-97.0, 32.0]]),
-                Feature { id: 4, name: "e".into(), folder: "".into(), class: RouteClass::Footprint, geometry: Geometry::Polygon(vec![]), style: Style::default(), visible: true },
-                Feature { id: 5, name: "e".into(), folder: "".into(), class: RouteClass::Footprint, geometry: Geometry::Polygon(vec![vec![[-97.0, 32.0], [-96.0, 32.0]]]), style: Style::default(), visible: true },
-                Feature { id: 6, name: "pole".into(), folder: "".into(), class: RouteClass::Metro, geometry: Geometry::Point([180.0, 90.0]), style: Style::default(), visible: true },
+                Feature { id: 4, name: "e".into(), folder: "".into(), class: RouteClass::Footprint, geometry: Geometry::Polygon(vec![]).into(), style: Style::default().into(), visible: true },
+                Feature { id: 5, name: "e".into(), folder: "".into(), class: RouteClass::Footprint, geometry: Geometry::Polygon(vec![vec![[-97.0, 32.0], [-96.0, 32.0]]]).into(), style: Style::default().into(), visible: true },
+                Feature { id: 6, name: "pole".into(), folder: "".into(), class: RouteClass::Metro, geometry: Geometry::Point([180.0, 90.0]).into(), style: Style::default().into(), visible: true },
             ],
         };
         let scene = Scene::new(vec![l]);

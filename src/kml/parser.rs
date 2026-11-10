@@ -5,6 +5,7 @@ use crate::model::{Coord, Feature, Geometry, ImportReport, RouteClass, Style};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Default, Clone)]
 struct RawStyle {
@@ -78,6 +79,8 @@ struct State {
     in_network_link: bool,
     report: ImportReport,
     pending: Vec<(Placemark, String)>, // (placemark, folder path)
+    /// One shared string per distinct folder path, so features in a folder point at one copy.
+    folder_names: HashMap<String, Arc<str>>,
     vertices: usize,
     /// Text of the element being read. quick-xml splits text around entity references, so the
     /// pieces are joined here and handled once, when the element closes.
@@ -324,13 +327,16 @@ pub fn parse_kml_with(bytes: &[u8], on_progress: &dyn Fn(f64)) -> Result<(Vec<Fe
             continue;
         }
         let class = classify(&p.name, &folder);
+        let name: Arc<str> = p.name.into();
+        let folder: Arc<str> = st.folder_names.entry(folder).or_insert_with_key(|k| k.as_str().into()).clone();
+        let style = Arc::new(style);
         for g in p.geoms {
             features.push(Feature {
                 id: 0,
-                name: p.name.clone(),
+                name: name.clone(),
                 folder: folder.clone(),
                 class,
-                geometry: g,
+                geometry: g.into(),
                 style: style.clone(),
                 visible: true,
             });
@@ -489,15 +495,15 @@ mod tests {
         let (f, r) = parse_kml(SAMPLE.as_bytes()).unwrap();
         assert_eq!(f.len(), 6, "{:?}", f.iter().map(|x| &x.name).collect::<Vec<_>>());
         let a = &f[0];
-        assert_eq!(a.name, "Route A");
-        assert_eq!(a.folder, "Long Haul");
+        assert_eq!(&*a.name, "Route A");
+        assert_eq!(&*a.folder, "Long Haul");
         assert_eq!(a.class, RouteClass::LongHaul);
         assert_eq!(a.style.stroke, "#ff0000");
         assert_eq!(a.style.width, 3.0);
-        assert!(matches!(&a.geometry, Geometry::Line(c) if c.len() == 3));
-        assert!(matches!(&f[2].geometry, Geometry::Polygon(r) if r.len() == 2 && r[0].len() == 5));
+        assert!(matches!(&*a.geometry, Geometry::Line(c) if c.len() == 3));
+        assert!(matches!(&*f[2].geometry, Geometry::Polygon(r) if r.len() == 2 && r[0].len() == 5));
         assert_eq!(f[2].class, RouteClass::Footprint);
-        assert!(matches!(&f[5].geometry, Geometry::Line(c) if c.len() == 2));
+        assert!(matches!(&*f[5].geometry, Geometry::Line(c) if c.len() == 2));
         assert_eq!(r.extended_data_stripped, 1);
         assert_eq!(r.network_links_ignored, vec!["http://evil.example/x.kml"]);
         assert!(r.dropped >= 1);

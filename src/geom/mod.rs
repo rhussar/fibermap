@@ -7,6 +7,7 @@ use geo::{Area, ConcaveHull, MultiPoint, Point as GPoint};
 use rstar::{PointDistance, RTree};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 const EARTH_R_M: f64 = 6_371_008.8;
 pub const METERS_PER_MILE: f64 = 1609.344;
@@ -25,7 +26,7 @@ pub fn line_length_m(line: &[Coord]) -> f64 {
 }
 
 pub fn feature_length_m(f: &Feature) -> f64 {
-    match &f.geometry {
+    match &*f.geometry {
         Geometry::Line(c) => line_length_m(c),
         _ => 0.0,
     }
@@ -43,7 +44,7 @@ pub fn polygon_area_sqmi(rings: &[Vec<Coord>]) -> f64 {
 }
 
 pub fn feature_area_sqmi(f: &Feature) -> f64 {
-    match &f.geometry {
+    match &*f.geometry {
         Geometry::Polygon(r) => polygon_area_sqmi(r),
         _ => 0.0,
     }
@@ -82,7 +83,7 @@ impl Default for CleanupOptions {
 
 pub fn vertex_count(fs: &[Feature]) -> usize {
     fs.iter()
-        .map(|f| match &f.geometry {
+        .map(|f| match &*f.geometry {
             Geometry::Point(_) => 1,
             Geometry::Line(c) => c.len(),
             Geometry::Polygon(r) => r.iter().map(|x| x.len()).sum(),
@@ -115,7 +116,7 @@ pub fn cleanup_with(features: &mut Vec<Feature>, opts: &CleanupOptions, on_step:
     if opts.drop_stray_points {
         step("Dropping stray points");
         let n = features.len();
-        features.retain(|f| !matches!(f.geometry, Geometry::Point(_)));
+        features.retain(|f| !matches!(*f.geometry, Geometry::Point(_)));
         rep.stray_points_removed = n - features.len();
     }
     if opts.merge_touching {
@@ -137,7 +138,7 @@ pub fn repair(features: &mut Vec<Feature>, rep: &mut CleanupReport) {
     let mut keep = Vec::with_capacity(features.len());
     for mut f in features.drain(..) {
         let mut changed = false;
-        let ok = match &mut f.geometry {
+        let ok = match f.geometry_mut() {
             Geometry::Point(c) => c.iter().all(|v| v.is_finite()),
             Geometry::Line(c) => {
                 let n = c.len();
@@ -230,18 +231,18 @@ impl PointDistance for EndPt {
 /// and both lines share name, folder and class. Returns number of joins performed.
 pub fn merge_touching(features: &mut Vec<Feature>, tol_m: f64) -> usize {
     // Work in degrees with a latitude-scaled tolerance; fine for < 1 km tolerances.
-    let line_idx: Vec<usize> = features.iter().enumerate().filter(|(_, f)| matches!(f.geometry, Geometry::Line(_))).map(|(i, _)| i).collect();
+    let line_idx: Vec<usize> = features.iter().enumerate().filter(|(_, f)| matches!(*f.geometry, Geometry::Line(_))).map(|(i, _)| i).collect();
     if line_idx.len() < 2 {
         return 0;
     }
     let mut lines: Vec<Option<Vec<Coord>>> = features
         .iter()
-        .map(|f| match &f.geometry {
+        .map(|f| match &*f.geometry {
             Geometry::Line(c) => Some(c.clone()),
             _ => None,
         })
         .collect();
-    let group_of: Vec<(String, String, RouteClass)> = features.iter().map(|f| (f.name.clone(), f.folder.clone(), f.class)).collect();
+    let group_of: Vec<(Arc<str>, Arc<str>, RouteClass)> = features.iter().map(|f| (f.name.clone(), f.folder.clone(), f.class)).collect();
 
     let mut joins = 0;
     // Iterate until no more joins; each pass rebuilds the index (simple and robust).
@@ -288,11 +289,11 @@ pub fn merge_touching(features: &mut Vec<Feature>, tol_m: f64) -> usize {
     // Write back; drop consumed lines (None).
     let mut out = Vec::with_capacity(features.len());
     for (i, f) in features.drain(..).enumerate() {
-        match &f.geometry {
+        match &*f.geometry {
             Geometry::Line(_) => {
                 if let Some(c) = lines[i].take() {
                     let mut f = f;
-                    f.geometry = Geometry::Line(c);
+                    f.geometry = Geometry::Line(c).into();
                     out.push(f);
                 }
             }
@@ -349,7 +350,7 @@ fn perp_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
 
 pub fn simplify_all(features: &mut [Feature], tol_m: f64) {
     for f in features.iter_mut() {
-        match &mut f.geometry {
+        match f.geometry_mut() {
             Geometry::Line(c) => *c = simplify_line(c, tol_m),
             Geometry::Polygon(rings) => {
                 for r in rings.iter_mut() {
@@ -371,7 +372,7 @@ pub fn footprint(features: &[Feature], concavity: f64) -> Option<Geometry> {
     let tol_m = if total > 200_000 { 60.0 } else if total > 50_000 { 25.0 } else { 0.0 };
     let pts: Vec<GPoint<f64>> = features
         .iter()
-        .flat_map(|f| match &f.geometry {
+        .flat_map(|f| match &*f.geometry {
             Geometry::Point(c) => vec![*c],
             Geometry::Line(c) => if tol_m > 0.0 { simplify_line(c, tol_m) } else { c.clone() },
             Geometry::Polygon(r) => r.first().map(|r| if tol_m > 0.0 { simplify_line(r, tol_m) } else { r.clone() }).unwrap_or_default(),
@@ -419,7 +420,7 @@ pub fn clip_to_polygon(features: &mut Vec<Feature>, rings: &[Vec<Coord>]) -> usi
     let n = features.len();
     let mut out = Vec::new();
     for f in features.drain(..) {
-        match &f.geometry {
+        match &*f.geometry {
             Geometry::Point(c) => {
                 if point_in_polygon(*c, rings) {
                     out.push(f)
@@ -442,7 +443,7 @@ pub fn clip_to_polygon(features: &mut Vec<Feature>, rings: &[Vec<Coord>]) -> usi
                 }
                 for r in runs {
                     let mut g = f.clone();
-                    g.geometry = Geometry::Line(r);
+                    g.geometry = Geometry::Line(r).into();
                     out.push(g);
                 }
             }
@@ -474,14 +475,14 @@ pub struct Metrics {
 pub fn metrics(features: &[Feature]) -> Metrics {
     let mut m = Metrics { features: features.len(), vertices: vertex_count(features), ..Default::default() };
     for f in features {
-        match &f.geometry {
+        match &*f.geometry {
             Geometry::Point(_) => m.points += 1,
             Geometry::Line(_) => {
                 m.lines += 1;
                 let mi = feature_length_m(f) / METERS_PER_MILE;
                 m.total_miles += mi;
                 *m.miles_by_class.entry(f.class.as_str().to_string()).or_default() += mi;
-                *m.miles_by_folder.entry(f.folder.clone()).or_default() += mi;
+                *m.miles_by_folder.entry(f.folder.to_string()).or_default() += mi;
             }
             Geometry::Polygon(_) => {
                 m.polygons += 1;
@@ -498,7 +499,7 @@ mod tests {
     use crate::model::Style;
 
     fn line(name: &str, c: &[[f64; 2]]) -> Feature {
-        Feature { id: 0, name: name.into(), folder: "f".into(), class: RouteClass::Metro, geometry: Geometry::Line(c.to_vec()), style: Style::default(), visible: true }
+        Feature { id: 0, name: name.into(), folder: "f".into(), class: RouteClass::Metro, geometry: Geometry::Line(c.to_vec()).into(), style: Style::default().into(), visible: true }
     }
 
     #[test]
@@ -516,7 +517,7 @@ mod tests {
         assert_eq!(fs.len(), 1);
         assert_eq!(rep.removed_empty, 1);
         assert_eq!(rep.invalid_fixed, 1);
-        assert!(matches!(&fs[0].geometry, Geometry::Line(c) if c.len() == 2));
+        assert!(matches!(&*fs[0].geometry, Geometry::Line(c) if c.len() == 2));
     }
 
     #[test]

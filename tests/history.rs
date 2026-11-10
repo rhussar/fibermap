@@ -10,11 +10,11 @@ fn app_with_names(names: &[&str]) -> FiberMapApp {
         .iter()
         .map(|n| Feature {
             id: app.project.alloc_id(),
-            name: n.to_string(),
-            folder: String::new(),
+            name: (*n).into(),
+            folder: "".into(),
             class: RouteClass::Unclassified,
-            geometry: Geometry::Line(vec![[0.0, 0.0], [1.0, 1.0]]),
-            style: Style::default(),
+            geometry: Geometry::Line(vec![[0.0, 0.0], [1.0, 1.0]]).into(),
+            style: Style::default().into(),
             visible: true,
         })
         .collect();
@@ -25,7 +25,7 @@ fn app_with_names(names: &[&str]) -> FiberMapApp {
 }
 
 fn names(app: &FiberMapApp) -> Vec<String> {
-    app.project.layers[0].features.iter().map(|f| f.name.clone()).collect()
+    app.project.layers[0].features.iter().map(|f| f.name.to_string()).collect()
 }
 
 fn delete_first(app: &mut FiberMapApp) {

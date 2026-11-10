@@ -2,7 +2,7 @@ use crate::model::{Feature, Geometry, Layer};
 use serde_json::{json, Value};
 
 pub fn feature_to_geojson(f: &Feature, layer_id: u64) -> Value {
-    let geometry = match &f.geometry {
+    let geometry = match &*f.geometry {
         Geometry::Point(c) => json!({"type": "Point", "coordinates": c}),
         Geometry::Line(c) => json!({"type": "LineString", "coordinates": c}),
         Geometry::Polygon(r) => json!({"type": "Polygon", "coordinates": r}),

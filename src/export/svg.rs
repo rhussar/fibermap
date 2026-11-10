@@ -4,7 +4,7 @@ use crate::model::{Geometry, Layer};
 use crate::model_iter::bounds;
 
 pub fn write_svg(layers: &[&Layer], width: f64, height: f64) -> String {
-    let geoms = layers.iter().flat_map(|l| l.features.iter().filter(|f| f.visible).map(|f| &f.geometry));
+    let geoms = layers.iter().flat_map(|l| l.features.iter().filter(|f| f.visible).map(|f| &*f.geometry));
     let b = bounds(geoms).unwrap_or([-125.0, 24.0, -66.0, 50.0]);
     let lat_scale = ((b[1] + b[3]) / 2.0).to_radians().cos().max(0.01);
     let w_deg = ((b[2] - b[0]) * lat_scale).max(1e-6);
@@ -29,7 +29,7 @@ pub fn write_svg(layers: &[&Layer], width: f64, height: f64) -> String {
     for l in layers {
         out.push_str(&format!("<g id=\"layer-{}\" data-name=\"{}\">\n", l.id, esc(&l.name)));
         for f in l.features.iter().filter(|f| f.visible) {
-            match &f.geometry {
+            match &*f.geometry {
                 Geometry::Point(c) => {
                     let (x, y) = px(*c);
                     out.push_str(&format!("<circle cx=\"{x:.2}\" cy=\"{y:.2}\" r=\"3\" fill=\"{}\"/>\n", f.style.stroke));

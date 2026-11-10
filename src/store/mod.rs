@@ -123,16 +123,17 @@ pub fn load(path: &Path) -> Result<Project> {
             r.get::<_, i64>(2)? as u64,
             Feature {
                 id: r.get::<_, i64>(0)? as u64,
-                name: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                folder: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                name: r.get::<_, Option<String>>(3)?.unwrap_or_default().into(),
+                folder: r.get::<_, Option<String>>(4)?.unwrap_or_default().into(),
                 class: RouteClass::parse(&r.get::<_, Option<String>>(5)?.unwrap_or_default()),
-                geometry: crate::model::Geometry::Point([0.0, 0.0]),
+                geometry: crate::model::Geometry::Point([0.0, 0.0]).into(),
                 style: Style {
                     stroke: r.get::<_, Option<String>>(6)?.unwrap_or_else(|| Style::default().stroke),
                     width: r.get::<_, Option<f64>>(7)?.unwrap_or(2.0) as f32,
                     fill: r.get::<_, Option<String>>(8)?.unwrap_or_else(|| Style::default().fill),
                     fill_opacity: r.get::<_, Option<f64>>(9)?.unwrap_or(0.25) as f32,
-                },
+                }
+                .into(),
                 visible: r.get::<_, i64>(10)? != 0,
             },
             blob,
@@ -140,7 +141,7 @@ pub fn load(path: &Path) -> Result<Project> {
     })?;
     for row in rows {
         let (layer_id, mut f, blob) = row?;
-        f.geometry = wkb::decode_gpkg(&blob)?;
+        f.geometry = wkb::decode_gpkg(&blob)?.into();
         if let Some(l) = project.layer_mut(layer_id) {
             l.features.push(f);
         }
@@ -167,7 +168,7 @@ mod tests {
             name: "Provider".into(),
             source: "x.kmz".into(),
             visible: true,
-            features: vec![Feature { id: fid, name: "R".into(), folder: "a/b".into(), class: RouteClass::Metro, geometry: Geometry::Line(vec![[0.0, 0.0], [1.5, 2.5]]), style: Style::default(), visible: true }],
+            features: vec![Feature { id: fid, name: "R".into(), folder: "a/b".into(), class: RouteClass::Metro, geometry: Geometry::Line(vec![[0.0, 0.0], [1.5, 2.5]]).into(), style: Style::default().into(), visible: true }],
         });
         p.log("created");
         let dir = std::env::temp_dir().join(format!("fm-{}", std::process::id()));

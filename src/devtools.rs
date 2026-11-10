@@ -73,7 +73,7 @@ impl Harness {
                         app.tasks.activity.view = fibermap_lib::activity::DockView::History;
                     }
                     Ok("folder") => {
-                        let pick = app.project.layers.last().and_then(|l| l.features.iter().find(|f| f.folder.contains("OSP")).map(|f| (l.id, f.folder.clone())));
+                        let pick = app.project.layers.last().and_then(|l| l.features.iter().find(|f| f.folder.contains("OSP")).map(|f| (l.id, f.folder.to_string())));
                         if let Some((lid, folder)) = pick {
                             app.expanded_folders.insert((lid, folder.clone()));
                             app.select_folder(Some((lid, folder)));

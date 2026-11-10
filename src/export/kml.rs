@@ -31,7 +31,7 @@ pub fn write_kml(layers: &[&Layer], doc_name: &str) -> String {
     let mut styles: BTreeMap<String, Style> = BTreeMap::new();
     for l in layers {
         for f in &l.features {
-            styles.entry(style_key(&f.style)).or_insert_with(|| f.style.clone());
+            styles.entry(style_key(&f.style)).or_insert_with(|| (*f.style).clone());
         }
     }
     let mut out = String::with_capacity(1 << 16);
@@ -51,7 +51,7 @@ pub fn write_kml(layers: &[&Layer], doc_name: &str) -> String {
         // Group by folder path to preserve structure.
         let mut by_folder: BTreeMap<&str, Vec<&crate::model::Feature>> = BTreeMap::new();
         for f in l.features.iter().filter(|f| f.visible) {
-            by_folder.entry(f.folder.as_str()).or_default().push(f);
+            by_folder.entry(&*f.folder).or_default().push(f);
         }
         for (folder, fs) in by_folder {
             let nested = !folder.is_empty();
@@ -60,7 +60,7 @@ pub fn write_kml(layers: &[&Layer], doc_name: &str) -> String {
             }
             for f in fs {
                 out.push_str(&format!("<Placemark><name>{}</name><styleUrl>#{}</styleUrl>", esc(&f.name), style_key(&f.style)));
-                match &f.geometry {
+                match &*f.geometry {
                     Geometry::Point(c) => out.push_str(&format!("<Point><coordinates>{}</coordinates></Point>", coords(&[*c]))),
                     Geometry::Line(c) => out.push_str(&format!("<LineString><tessellate>1</tessellate><coordinates>{}</coordinates></LineString>", coords(c))),
                     Geometry::Polygon(rings) => {
@@ -107,14 +107,14 @@ mod tests {
             name: "L".into(),
             source: "/secret/path/file.kmz".into(),
             visible: true,
-            features: vec![Feature { id: 2, name: "A & B".into(), folder: "Long Haul".into(), class: RouteClass::LongHaul, geometry: Geometry::Line(vec![[-97.0, 32.0], [-96.0, 33.0]]), style: Style::default(), visible: true }],
+            features: vec![Feature { id: 2, name: "A & B".into(), folder: "Long Haul".into(), class: RouteClass::LongHaul, geometry: Geometry::Line(vec![[-97.0, 32.0], [-96.0, 33.0]]).into(), style: Style::default().into(), visible: true }],
         };
         let kml = write_kml(&[&l], "Deal");
         assert!(!kml.contains("/secret/path"));
         assert!(!kml.contains("ExtendedData"));
         let (fs, _) = crate::kml::parse_kml(kml.as_bytes()).unwrap();
         assert_eq!(fs.len(), 1);
-        assert_eq!(fs[0].name, "A & B");
+        assert_eq!(&*fs[0].name, "A & B");
         assert_eq!(fs[0].style.stroke, Style::default().stroke);
     }
 

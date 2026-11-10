@@ -1,6 +1,7 @@
 //! Core data model shared by parser, geometry, store, and export.
 
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub type Coord = [f64; 2]; // [lon, lat] in WGS84 degrees
 
@@ -65,12 +66,27 @@ impl Default for Style {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Feature {
     pub id: u64,
-    pub name: String,
-    pub folder: String,
+    /// Shared like `geometry`: layer clones copy pointers. Replace with `.into()` to change.
+    pub name: Arc<str>,
+    pub folder: Arc<str>,
     pub class: RouteClass,
-    pub geometry: Geometry,
-    pub style: Style,
+    /// Shared, not copied: cloning a layer (undo snapshots, render scene) copies pointers, not
+    /// vertices. Edit through [`Feature::geometry_mut`].
+    pub geometry: Arc<Geometry>,
+    /// Shared too; edit through [`Feature::style_mut`].
+    pub style: Arc<Style>,
     pub visible: bool,
+}
+
+impl Feature {
+    /// Mutable access to the geometry, copying it first if a snapshot or scene still shares it.
+    pub fn geometry_mut(&mut self) -> &mut Geometry {
+        Arc::make_mut(&mut self.geometry)
+    }
+    /// Mutable access to the style, copying it first if a snapshot or scene still shares it.
+    pub fn style_mut(&mut self) -> &mut Style {
+        Arc::make_mut(&mut self.style)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,4 +133,40 @@ pub struct ImportReport {
     pub network_links_ignored: Vec<String>,
     pub remote_hrefs_ignored: Vec<String>,
     pub warnings: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feature() -> Feature {
+        Feature { id: 1, name: "r".into(), folder: "".into(), class: RouteClass::Metro, geometry: Geometry::Line(vec![[0.0, 0.0], [1.0, 1.0]]).into(), style: Style::default().into(), visible: true }
+    }
+
+    #[test]
+    fn clone_shares_geometry_until_edited() {
+        let a = feature();
+        let mut b = a.clone();
+        assert!(Arc::ptr_eq(&a.geometry, &b.geometry));
+        b.visible = false;
+        assert!(Arc::ptr_eq(&a.style, &b.style) && Arc::ptr_eq(&a.name, &b.name) && Arc::ptr_eq(&a.folder, &b.folder));
+        b.style_mut().stroke = "#000000".into();
+        assert!(!Arc::ptr_eq(&a.style, &b.style) && a.style.stroke != b.style.stroke);
+        assert!(Arc::ptr_eq(&a.geometry, &b.geometry));
+        if let Geometry::Line(c) = b.geometry_mut() {
+            c.push([2.0, 2.0]);
+        }
+        assert!(!Arc::ptr_eq(&a.geometry, &b.geometry));
+        assert!(matches!(&*a.geometry, Geometry::Line(c) if c.len() == 2));
+        assert!(matches!(&*b.geometry, Geometry::Line(c) if c.len() == 3));
+    }
+
+    #[test]
+    fn geometry_serializes_through_the_arc() {
+        let f = feature();
+        let json = serde_json::to_string(&f).unwrap();
+        assert!(json.contains(r#""geometry":{"type":"Line","coords":[[0.0,0.0],[1.0,1.0]]}"#), "{json}");
+        let back: Feature = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, f);
+    }
 }

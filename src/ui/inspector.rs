@@ -105,7 +105,7 @@ fn folder_card(app: &mut FiberMapApp, ui: &mut egui::Ui) {
 fn selected_card(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     let Some(f) = app.selected_feature() else { return };
     let (lid, fid) = app.selected.unwrap();
-    let (name, folder, class, kind) = (f.name.clone(), f.folder.clone(), f.class, match f.geometry {
+    let (name, folder, class, kind) = (f.name.clone(), f.folder.clone(), f.class, match *f.geometry {
         Geometry::Point(_) => "Point",
         Geometry::Line(_) => "Route",
         Geometry::Polygon(_) => "Polygon",
@@ -162,7 +162,7 @@ fn selected_card(app: &mut FiberMapApp, ui: &mut egui::Ui) {
     }
     if delete_same {
         let n = app.project.layer(lid).map(|l| l.features.iter().filter(|f| f.name == name).count()).unwrap_or(0);
-        app.confirm = Some(Confirm::DeleteSameName(lid, name, n));
+        app.confirm = Some(Confirm::DeleteSameName(lid, name.to_string(), n));
         let _ = fid;
     }
 }

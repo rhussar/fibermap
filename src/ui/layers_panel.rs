@@ -303,8 +303,8 @@ fn folder_rows(app: &FiberMapApp, ui: &mut egui::Ui, id: u64, n: &Node, depth: u
         folder_rows(app, ui, id, c, depth + 1, acts);
     }
     // Features that sit directly in this folder (not in a subfolder).
-    let feats: Vec<(u64, String)> = app.project.layer(id).map(|l| l.features.iter().filter(|f| f.folder == n.path).take(300).map(|f| (f.id, f.name.clone())).collect()).unwrap_or_default();
-    let direct = app.project.layer(id).map(|l| l.features.iter().filter(|f| f.folder == n.path).count()).unwrap_or(0);
+    let feats: Vec<(u64, String)> = app.project.layer(id).map(|l| l.features.iter().filter(|f| *f.folder == *n.path).take(300).map(|f| (f.id, f.name.to_string())).collect()).unwrap_or_default();
+    let direct = app.project.layer(id).map(|l| l.features.iter().filter(|f| *f.folder == *n.path).count()).unwrap_or(0);
     for (fid, name) in feats {
         let is_sel = app.selected == Some((id, fid));
         let (frow, _) = ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), 22.0), egui::Sense::hover());

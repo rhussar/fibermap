@@ -40,7 +40,7 @@ fn fixture_end_to_end() {
     for f in features.iter_mut() { f.id = p.alloc_id(); }
     p.layers.push(Layer { id: lid, name: "Sample".into(), source: "sample_fiber.kmz".into(), visible: true, features });
     let fp = geom::footprint(&p.layers[0].features, 2.0).expect("footprint");
-    assert!(geom::feature_area_sqmi(&Feature { id: 0, name: "".into(), folder: "".into(), class: RouteClass::Footprint, geometry: fp, style: Style::default(), visible: true }) > 100.0);
+    assert!(geom::feature_area_sqmi(&Feature { id: 0, name: "".into(), folder: "".into(), class: RouteClass::Footprint, geometry: fp.into(), style: Style::default().into(), visible: true }) > 100.0);
 
     let dir = std::env::temp_dir().join(format!("fm-e2e-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
