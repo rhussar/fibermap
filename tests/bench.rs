@@ -2,6 +2,45 @@
 use fibermap_lib::{geom, kml, model::*, render, viewport::Viewport};
 use std::time::Instant;
 
+/// Matches the first-frame workload in `scripts/bench_qgis.py`.
+#[test]
+#[ignore]
+fn bench_first_frame() {
+    let path = std::env::var("FIBERMAP_BENCH").expect("FIBERMAP_BENCH");
+    let path = std::path::Path::new(&path);
+    let mut elapsed = Vec::with_capacity(3);
+
+    for trial in 1..=4 {
+        let start = Instant::now();
+        let mut features = kml::import_path(path).unwrap().features;
+        for (index, feature) in features.iter_mut().enumerate() {
+            feature.id = index as u64 + 1;
+        }
+        let count = features.len();
+        let bounds = fibermap_lib::model_iter::bounds(features.iter().map(|f| &*f.geometry)).unwrap();
+        let scene = render::Scene::new(vec![Layer {
+            id: 1,
+            name: "Benchmark".into(),
+            source: String::new(),
+            visible: true,
+            features,
+        }]);
+        let mut viewport = Viewport { width: 1440.0, height: 900.0, ..Default::default() };
+        viewport.fit_bounds(bounds, 40.0);
+        let options = render::RenderOptions { scale: 2.0, ..Default::default() };
+        std::hint::black_box(render::render_parallel(&scene, &viewport, 2880, 1800, &options));
+        let seconds = start.elapsed().as_secs_f64();
+
+        println!("Trial {trial}: {seconds:.3} s ({count} features)");
+        if trial > 1 {
+            elapsed.push(seconds);
+        }
+    }
+
+    elapsed.sort_by(f64::total_cmp);
+    println!("Median: {:.3} s", elapsed[1]);
+}
+
 #[test]
 #[ignore]
 fn bench_big_kmz() {

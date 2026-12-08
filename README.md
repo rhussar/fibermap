@@ -1,18 +1,54 @@
 # FiberMap
 
-Fast, fully offline fiber-provider mapping for CIMs. Replaces the one QGIS workflow a banking
-analyst actually needs: import a provider's KMZ/KML files, clean them up, classify and style
-routes, measure route miles, and export presentation-ready PNG / PDF / SVG plus a cleaned KMZ or
-GeoPackage.
+**An offline desktop app for turning fiber-provider KMZs into maps for investment memos.**
+Import a network, clean up and classify routes, measure route miles, and export a map for your deck.
 
-One native Rust binary. Mac is the development platform; Windows is the ship target.
+[Releases](https://github.com/rhussar/fibermap/releases) · [Try the sample](#try-it) · [Compare with QGIS](#fibermap-vs-qgis)
+
+![FiberMap showing a synthetic Texas fiber network, route mileage by class, and a before-and-after cleanup report.](docs/media/fibermap-desktop.png)
+
+*Bluebonnet Fiber is a fictional provider. This cleanup reduced the layer from 1,867 to 1,798 features by repairing geometry, removing duplicates and empty shapes, and joining route segments.*
+
+## Try it
+
+Use the Windows or macOS installer on the [release page](https://github.com/rhussar/fibermap/releases/tag/v0.2.1), or build the current app with `cargo run --locked`.
+
+1. Select **Import KMZ** and open the [Bluebonnet Fiber sample](fixtures/workflow/01_bluebonnet_provider_raw.kmz).
+2. Select the layer and choose **Clean → Run cleanup**. The layer panel shows route miles by class and the cleanup report shows what changed.
+3. Adjust the route styles or build a footprint, then open the menu next to **Save** to export a PNG, PDF, SVG, cleaned KMZ, or GeoJSON. Saving the project creates a GeoPackage.
+
+## FiberMap vs. QGIS
+
+FiberMap packages one fiber-mapping workflow into a dedicated desktop app. QGIS provides the broader GIS tools for configuring that workflow and extending it to other spatial analysis.
+
+### Speed
+
+![Horizontal bar chart of median time to first map on a 44 MB national KMZ. FiberMap took 1.9 seconds and QGIS 3.44.16 took 25.8 seconds.](docs/media/first-map-benchmark.png)
+
+Both apps opened the same synthetic KMZ and rendered a full-extent map at 2,880 × 1,800 pixels with their default styling. FiberMap skipped 2,429 of the 716,724 placemarks because each had only one coordinate. [Method, raw timings, and reproduction commands](docs/benchmark.md)
+
+### Workflow
+
+| Task | FiberMap | QGIS |
+| --- | --- | --- |
+| **Get from KMZ to a map** | Import into a single workspace with layers, route classes, and an optional offline basemap. | Add vector data through the data source manager, then configure layers and styling for the project. |
+| **Clean up routes** | Repair geometry, remove duplicates, and join touching segments with one configurable cleanup run. | Run individual Processing tools or combine them in a reusable model. |
+| **Measure route miles** | See mileage by route class and totals for the current selection or visible layers. | Calculate geometry lengths with project-specific units and use expressions or statistics to aggregate them. |
+| **Make a slide or handoff** | Export a 16:9 PDF with a key and scale, a PNG, an SVG, or a cleaned KMZ from the Save menu. | Export the map canvas directly or build a custom Print Layout with more control over the page. |
+| **Work offline** | Uses local files and local basemap packs. Remote KML links are ignored during import. | Can use local datasets offline and also supports optional web map services. |
+| **Extend the workflow** | Built-in tools for fiber route classes, market clipping, and footprint outlines. | General-purpose CRS, raster and vector processing, expressions, scripting, and plugins. |
+
+QGIS documentation covers each of these workflows. [Opening data](https://docs.qgis.org/3.44/en/docs/user_manual/managing_data_source/opening_data.html) · [Vector geometry](https://docs.qgis.org/3.44/en/docs/user_manual/processing_algs/qgis/vectorgeometry.html) · [Model Designer](https://docs.qgis.org/3.44/en/docs/user_manual/processing/modeler.html) · [Layout exports](https://docs.qgis.org/3.44/en/docs/user_manual/print_layout/create_output.html)
+
+<details>
+<summary>Build, architecture, and deployment</summary>
 
 ## Stack
 
 | Layer | Choice |
 |---|---|
 | UI | [egui](https://github.com/emilk/egui) / eframe (native, GPU-composited, no web view) |
-| Map | Own Web Mercator viewport + `tiny-skia` CPU renderer with per-zoom vertex thinning and culling. The same renderer produces the exports, so what you see is what you get. |
+| Map | Web Mercator viewport and `tiny-skia` CPU renderer with vertex thinning and culling. The desktop map and the raster map in PNG and PDF exports share a renderer. |
 | Core | `quick-xml` (KML), `zip` (KMZ), `geo` + `rstar` (cleanup, hull, index), `rusqlite` (GeoPackage); PDF written by a small in-tree writer |
 | Project file | GeoPackage `.gpkg` (QGIS can open it) |
 | Basemap | Offline vector packs from **public-domain** US Census TIGER/Line + Natural Earth (no attribution or license fees), rendered by the same tiny-skia renderer into cached tiles. See [Basemap](#basemap). |
@@ -38,7 +74,7 @@ FIBERMAP_SCREENSHOT=out.png FIBERMAP_OPEN=fixtures/sample_fiber.kmz FIBERMAP_SCE
 
 ## Basemap
 
-The **Basemap** button (top-right of the map) switches between:
+The map menu at the top right includes four basemap options.
 
 | Theme | For |
 |---|---|
@@ -80,9 +116,9 @@ GitHub release. See `CLAUDE.md` for the release steps.
 src/ui/
   theme.rs         colors, spacing, type (one place)
   components.rs    reusable widgets: buttons, cards, sections, kv tables, toggles, pickers, toasts…
-  toolbar.rs       New / Open / Save / Save As / Import, project name, unsaved indicator
+  toolbar.rs       Import / New / Open / Save, export menu, project name
   layers_panel.rs  layer cards (visibility, rename, zoom, remove, metrics), last-import summary
-  inspector.rs     Clean / Style / Export tabs + selected-feature card
+  inspector.rs     Clean / Market / Style tabs and selected-feature card
   map_view.rs      map texture, pan/zoom/select/draw input, zoom controls, legend, scale bar,
                    basemap switcher, city labels
   statusbar.rs     counts, cursor position, zoom
@@ -95,33 +131,6 @@ src/basemap/       basemap packs: loading, R-tree, tile cache, themes
 ```
 
 Every action has a tooltip. Panels only compose `components.rs`; add new widgets there.
-
-## Performance
-
-Release build, M-series Mac, frame size 2880×1800 (Retina). Two synthetic files: a 35 MB
-provider KML (12,000 routes, 1.4 M vertices) and the national stress fixture
-(714,000 features, 10.2 M vertices).
-
-| Step | Provider file | National file |
-|---|---|---|
-| Parse KMZ | 0.4 s | 3.4 s |
-| Render, whole extent | ~60 ms | ~60 ms |
-| Render, regional zoom | ~60 ms | ~15 ms |
-| Render, city zoom | ~40 ms | ~10 ms |
-| Cleanup (off the UI thread) | 0.6 s | 4.2 s |
-| Footprint hull | 0.15 s | 1.4 s |
-
-How the renderer stays fast on big files:
-
-- An R-tree over feature bounds, built on a worker thread, so a frame only visits what is in view.
-- Level-of-detail cache: every line is pre-simplified per zoom bucket on first use.
-- Features smaller than ~1.5 px are plotted directly as pixels; points are batched per color.
-- The canvas is rendered in horizontal bands on all cores.
-- Frames render on a worker thread; while one renders, the previous frame is reprojected so
-  panning and zooming never stall. While you are actively zooming, frames render at 1× and the
-  full-resolution frame follows once the view settles.
-
-Reproduce with `FIBERMAP_BENCH=big.kmz cargo test --release --test bench -- --nocapture --ignored`.
 
 ## Hardening checklist
 
@@ -157,3 +166,7 @@ process spawning, runs the hostile-input tests, builds the SBOM and prints the r
 - Phase 2: FCC BDC import (polars), H3 r8 aggregation, overlap matrix.
 - Phase 3: entity model, acquisitions, carve-outs, scenarios, diff map.
 - Phase 4: fuzzing, signing, SBOM packet, optional project encryption, pilot.
+
+</details>
+
+FiberMap is proprietary software. See the [license](LICENSE) for terms.
