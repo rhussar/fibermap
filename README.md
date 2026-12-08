@@ -1,31 +1,13 @@
 # FiberMap
 
 **An offline desktop app for turning fiber-provider KMZs into maps for investment memos.**
+Import a network, clean up and classify routes, measure route miles, and export a map for your deck.
 
-**First map in 1.9 seconds** on a 44 MB KMZ in our benchmark. [See the QGIS comparison](#fibermap-vs-qgis)
-
-[Releases](https://github.com/rhussar/fibermap/releases) · [Try the sample](#try-it)
+[Releases](https://github.com/rhussar/fibermap/releases) · [Try the sample](#try-it) · [Compare with QGIS](#fibermap-vs-qgis)
 
 ![FiberMap showing a synthetic Texas fiber network, route mileage by class, and a before-and-after cleanup report.](docs/media/fibermap-desktop.png)
 
-*Synthetic Bluebonnet Fiber network after cleanup.*
-
-## FiberMap vs. QGIS
-
-![Horizontal bar chart of median time to first map on a 44 MB national KMZ. FiberMap took 1.9 seconds and QGIS 3.44.16 took 25.8 seconds.](docs/media/first-map-benchmark.png)
-
-Median of three runs on an Apple M5 Pro using the same synthetic KMZ. [Benchmark method and import counts](docs/benchmark.md)
-
-### Workflow
-
-| Task | FiberMap | QGIS |
-| --- | --- | --- |
-| **Import and style** | KMZ import with fiber route classes | Vector import and layer styling |
-| **Clean routes** | Repair, remove duplicates, and join in one pass | Processing tools or a reusable model |
-| **Measure miles** | Route totals in the layer panel | Length expressions and statistics |
-| **Export a slide** | 16:9 PDF with a key and scale | Canvas export or custom Print Layout |
-
-[QGIS data import](https://docs.qgis.org/3.44/en/docs/user_manual/managing_data_source/opening_data.html) · [Processing models](https://docs.qgis.org/3.44/en/docs/user_manual/processing/modeler.html) · [Layout exports](https://docs.qgis.org/3.44/en/docs/user_manual/print_layout/create_output.html)
+*Bluebonnet Fiber is a fictional provider. This cleanup reduced the layer from 1,867 to 1,798 features by repairing geometry, removing duplicates and empty shapes, and joining route segments.*
 
 ## Try it
 
@@ -34,6 +16,22 @@ Use the Windows or macOS installer on the [release page](https://github.com/rhus
 1. Select **Import KMZ** and open the [Bluebonnet Fiber sample](fixtures/workflow/01_bluebonnet_provider_raw.kmz).
 2. Select the layer and choose **Clean → Run cleanup**. The layer panel shows route miles by class and the cleanup report shows what changed.
 3. Adjust the route styles or build a footprint, then open the menu next to **Save** to export a PNG, PDF, SVG, cleaned KMZ, or GeoJSON. Saving the project creates a GeoPackage.
+
+## FiberMap vs. QGIS
+
+FiberMap packages one fiber-mapping workflow into a dedicated desktop app. QGIS provides the broader GIS tools for configuring that workflow and extending it to other spatial analysis.
+
+### Speed
+
+![Horizontal bar chart of median time to first map on a 44 MB national KMZ. FiberMap took 1.9 seconds and QGIS 3.44.16 took 25.8 seconds.](docs/media/first-map-benchmark.png)
+
+Both apps opened the same synthetic KMZ and rendered a full-extent map at 2,880 × 1,800 pixels with their default styling. FiberMap skipped 2,429 of the 716,724 placemarks because each had only one coordinate. [Method, raw timings, and reproduction commands](docs/benchmark.md)
+
+### Workflow
+
+![Workflow comparison from KMZ to slide. FiberMap runs repair, duplicate removal, and joining as one cleanup, shows route miles in the layer panel, and exports a 16:9 PDF with a key and scale. In QGIS, the workflow uses Processing tools or a saved model, length calculations, and a custom Print Layout.](docs/media/workflow-comparison.png)
+
+[QGIS Processing models](https://docs.qgis.org/3.44/en/docs/user_manual/processing/modeler.html) · [Geometry measurements](https://docs.qgis.org/3.44/en/docs/user_manual/processing_algs/qgis/vectorgeometry.html#add-geometry-attributes) · [Print layouts](https://docs.qgis.org/3.44/en/docs/user_manual/print_layout/create_output.html)
 
 <details>
 <summary>Build, architecture, and deployment</summary>
