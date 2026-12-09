@@ -13,7 +13,7 @@ Import a network, clean up and classify routes, measure route miles, and export 
 
 ### Try it
 
-- **Mac with Apple silicon.** [Download the notarized Mac disk image](https://github.com/rhussar/fibermap/releases/latest/download/FiberMap-macOS.dmg). Open it and drag **FiberMap** into **Applications**.
+- **Mac with Apple silicon.** [Download the notarized Mac disk image](https://github.com/rhussar/fibermap/releases/download/v0.2.1/FiberMap-macOS.dmg). Open it and drag **FiberMap** into **Applications**.
 - **Windows.** [Download the Windows installer](https://github.com/rhussar/fibermap/releases/latest/download/FiberMap.msi) and double-click it. The installer adds FiberMap to your Start menu. It is unsigned.
 
 1. Download the [Bluebonnet Fiber sample](fixtures/workflow/01_bluebonnet_provider_raw.kmz) from GitHub. In FiberMap, choose **Import KMZ** and open it.
