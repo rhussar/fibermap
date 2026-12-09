@@ -6,9 +6,9 @@ Turn a fiber provider’s KML or KMZ into a map for an investment memo. Clean up
 
 ## Get started
 
-**[Download for Mac](https://github.com/rhussar/fibermap/releases/download/v0.2.1/FiberMap-macOS.dmg)** (Apple silicon) · **[Download for Windows](https://github.com/rhussar/fibermap/releases/latest/download/FiberMap.msi)**
+[![Download for Mac](docs/media/get-started-mac.svg)](https://github.com/rhussar/fibermap/releases/download/v0.2.1/FiberMap-macOS.dmg) [![Download for Windows](docs/media/get-started-windows.svg)](https://github.com/rhussar/fibermap/releases/latest/download/FiberMap.msi)
 
-On Mac, open the disk image and drag **FiberMap** into **Applications**. On Windows, open the installer, then find **FiberMap** in the Start menu. The Windows installer is unsigned.
+On an Apple silicon Mac, open the disk image and drag **FiberMap** into **Applications**. On Windows, open the installer, then find **FiberMap** in the Start menu. The Windows installer is unsigned.
 
 Try the [Bluebonnet Fiber sample](https://github.com/rhussar/fibermap/raw/refs/heads/main/fixtures/workflow/01_bluebonnet_provider_raw.kmz). Choose **Import KMZ**, select the layer, and run **Clean → Run cleanup**. Check the route miles, then use the menu next to **Save** to export a map.
 
@@ -176,9 +176,14 @@ Import the sample KMZ from `fixtures/workflow/`. FiberMap works offline once bui
 
 ## Use a coding agent
 
+<details>
+<summary><strong>Show the setup prompt</strong></summary>
+
 ```text
 Help me run FiberMap from https://github.com/rhussar/fibermap on my Windows or Mac desktop.
 Pick the published installer or source build based on what is available on my machine.
 Use the included Bluebonnet Fiber KMZ to walk me through importing, cleaning, reading route miles, and exporting a map.
 Keep the map data on my machine.
 ```
+
+</details>
