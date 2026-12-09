@@ -3,19 +3,40 @@
 **An offline desktop app for turning fiber-provider KMZs into maps for investment memos.**
 Import a network, clean up and classify routes, measure route miles, and export a map for your deck.
 
-[Releases](https://github.com/rhussar/fibermap/releases) · [Try the sample](#try-it) · [Compare with QGIS](#fibermap-vs-qgis)
+[Releases](https://github.com/rhussar/fibermap/releases) · [Get started](#get-started) · [Compare with QGIS](#fibermap-vs-qgis)
 
 ![FiberMap showing a synthetic Texas fiber network, route mileage by class, and a before-and-after cleanup report.](docs/media/fibermap-desktop.png)
 
 *Bluebonnet Fiber is a fictional provider. This cleanup reduced the layer from 1,867 to 1,798 features by repairing geometry, removing duplicates and empty shapes, and joining route segments.*
 
-## Try it
+## Get started
 
-Use the Windows or macOS installer on the [release page](https://github.com/rhussar/fibermap/releases/tag/v0.2.1), or build the current app with `cargo run --locked`.
+### Try it
 
-1. Select **Import KMZ** and open the [Bluebonnet Fiber sample](fixtures/workflow/01_bluebonnet_provider_raw.kmz).
-2. Select the layer and choose **Clean → Run cleanup**. The layer panel shows route miles by class and the cleanup report shows what changed.
-3. Adjust the route styles or build a footprint, then open the menu next to **Save** to export a PNG, PDF, SVG, cleaned KMZ, or GeoJSON. Saving the project creates a GeoPackage.
+1. Download **FiberMap.msi** for Windows or **FiberMap.dmg** for Mac from the [release page](https://github.com/rhussar/fibermap/releases/latest). On Windows, open the installer. On Mac, open the disk image and drag FiberMap into Applications.
+2. Download the [Bluebonnet Fiber sample](fixtures/workflow/01_bluebonnet_provider_raw.kmz) from GitHub. In FiberMap, choose **Import KMZ** and open it.
+3. Select the layer and choose **Clean → Run cleanup**. Check the route miles by class and use the menu next to **Save** to export a map for a slide.
+
+### Run locally
+
+You’ll need **Rust 1.95 or later** on Windows or macOS. From a terminal with Cargo available:
+
+```bash
+git clone https://github.com/rhussar/fibermap.git
+cd fibermap
+cargo run --locked
+```
+
+Import the sample KMZ from `fixtures/workflow/`. FiberMap works offline once built. For a background map in a source build, see [Basemap](#basemap) below.
+
+### Use a coding agent
+
+```text
+Help me run FiberMap from https://github.com/rhussar/fibermap on my Windows or Mac desktop.
+Pick the published installer or source build based on what is available on my machine.
+Use the included Bluebonnet Fiber KMZ to walk me through importing, cleaning, reading route miles, and exporting a map.
+Keep the map data on my machine.
+```
 
 ## FiberMap vs. QGIS
 
