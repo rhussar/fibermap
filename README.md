@@ -13,9 +13,11 @@ Import a network, clean up and classify routes, measure route miles, and export 
 
 ### Try it
 
-1. Download **FiberMap.msi** for Windows or **FiberMap.dmg** for Mac from the [release page](https://github.com/rhussar/fibermap/releases/latest). On Windows, open the installer. On Mac, open the disk image and drag FiberMap into Applications.
-2. Download the [Bluebonnet Fiber sample](fixtures/workflow/01_bluebonnet_provider_raw.kmz) from GitHub. In FiberMap, choose **Import KMZ** and open it.
-3. Select the layer and choose **Clean → Run cleanup**. Check the route miles by class and use the menu next to **Save** to export a map for a slide.
+- **Mac with Apple silicon.** [Download the notarized Mac disk image](https://github.com/rhussar/fibermap/releases/latest/download/FiberMap-macOS.dmg). Open it and drag **FiberMap** into **Applications**.
+- **Windows.** [Download the Windows installer](https://github.com/rhussar/fibermap/releases/latest/download/FiberMap.msi) and double-click it. The installer adds FiberMap to your Start menu. It is unsigned.
+
+1. Download the [Bluebonnet Fiber sample](fixtures/workflow/01_bluebonnet_provider_raw.kmz) from GitHub. In FiberMap, choose **Import KMZ** and open it.
+2. Select the layer and choose **Clean → Run cleanup**. Check the route miles by class and use the menu next to **Save** to export a map for a slide.
 
 ### Run locally
 
