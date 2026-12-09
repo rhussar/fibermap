@@ -155,7 +155,7 @@ pub fn parse_kml_with(bytes: &[u8], on_progress: &dyn Fn(f64)) -> Result<(Vec<Fe
 
     loop {
         events = events.wrapping_add(1);
-        if events % 8192 == 0 {
+        if events.is_multiple_of(8192) {
             on_progress(reader.buffer_position() as f64 / len);
         }
         let ev = reader.read_event_into(&mut buf).map_err(FmError::Xml)?;

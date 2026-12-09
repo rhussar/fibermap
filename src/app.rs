@@ -204,7 +204,7 @@ pub struct SelectionSummary {
 pub struct Step {
     pub label: String,
     pub at: Instant,
-    pub when: chrono::DateTime<chrono::Local>,
+    pub when: jiff::Zoned,
     pub project: Project,
 }
 
@@ -312,7 +312,7 @@ impl FiberMapApp {
 
     /// Snapshot the project so the next edit can be undone. Call before every destructive action.
     pub fn checkpoint(&mut self, label: impl Into<String>) {
-        self.undo.push(Step { label: label.into(), at: Instant::now(), when: chrono::Local::now(), project: self.project.clone() });
+        self.undo.push(Step { label: label.into(), at: Instant::now(), when: jiff::Zoned::now(), project: self.project.clone() });
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
         }

@@ -65,7 +65,7 @@ pub struct Entry {
     pub text: String,
     pub at: Instant,
     /// Wall-clock time, for the log ("2:41 PM").
-    pub when: chrono::DateTime<chrono::Local>,
+    pub when: jiff::Zoned,
     pub took: Option<Duration>,
 }
 
@@ -107,7 +107,7 @@ impl Activity {
         if kind == NoticeKind::Err && !self.open {
             self.unseen_errors += 1;
         }
-        self.log.push_front(Entry { kind, text: text.into(), at: Instant::now(), when: chrono::Local::now(), took: self.took.take() });
+        self.log.push_front(Entry { kind, text: text.into(), at: Instant::now(), when: jiff::Zoned::now(), took: self.took.take() });
         self.log.truncate(LOG_LEN);
     }
 
@@ -146,8 +146,8 @@ pub fn fmt_duration(d: Duration) -> String {
 }
 
 /// "2:41 PM".
-pub fn fmt_clock(t: &chrono::DateTime<chrono::Local>) -> String {
-    t.format("%-I:%M %p").to_string()
+pub fn fmt_clock(t: &jiff::Zoned) -> String {
+    t.strftime("%-I:%M %p").to_string()
 }
 
 /// Shown next to the latest event only while it is fresh; after that the time is noise.
@@ -221,8 +221,7 @@ mod tests {
         assert_eq!(fmt_duration(Duration::from_secs(185)), "3m 05s");
         assert_eq!(fmt_age(Duration::from_secs(2)), "just now");
         assert_eq!(fmt_age(Duration::from_secs(300)), "5m ago");
-        use chrono::TimeZone;
-        let t = chrono::Local.with_ymd_and_hms(2026, 10, 25, 14, 41, 9).unwrap();
+        let t = jiff::civil::date(2026, 10, 25).at(14, 41, 9, 0).in_tz("UTC").unwrap();
         assert_eq!(fmt_clock(&t), "2:41 PM");
     }
 }

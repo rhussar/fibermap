@@ -119,7 +119,8 @@ impl Project {
         self.layers.iter_mut().find(|l| l.id == id)
     }
     pub fn log(&mut self, msg: impl Into<String>) {
-        let ts = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
+        let now = jiff::Timestamp::now();
+        let ts = now.strftime("%Y-%m-%dT%H:%M:%SZ");
         self.audit.push(format!("{ts} {}", msg.into()));
     }
 }
