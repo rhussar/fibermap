@@ -162,6 +162,17 @@ process spawning, runs the hostile-input tests, builds the SBOM and prints the r
 
 FiberMap is proprietary software. See the [license](LICENSE) for terms.
 
+## Copy a prompt for your coding agent
+
+```text
+Help me run FiberMap from https://github.com/rhussar/fibermap on
+my Windows or Mac desktop. Pick the published installer or source
+build based on what is available on my machine. Use the included
+Bluebonnet Fiber KMZ to walk me through importing, cleaning,
+reading route miles, and exporting a map. Keep the map data on my
+machine.
+```
+
 ## Build from source
 
 You’ll need **Rust 1.95 or later** on Windows or macOS. From a terminal with Cargo available:
@@ -173,17 +184,3 @@ cargo run --locked
 ```
 
 Import the sample KMZ from `fixtures/workflow/`. FiberMap works offline once built. For a background map in a source build, see [Basemap](#basemap).
-
-## Use a coding agent
-
-<details>
-<summary><strong>Show the setup prompt</strong></summary>
-
-```text
-Help me run FiberMap from https://github.com/rhussar/fibermap on my Windows or Mac desktop.
-Pick the published installer or source build based on what is available on my machine.
-Use the included Bluebonnet Fiber KMZ to walk me through importing, cleaning, reading route miles, and exporting a map.
-Keep the map data on my machine.
-```
-
-</details>
